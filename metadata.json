@@ -1,0 +1,6 @@
+{
+  "name": "Digital Control Admin Console",
+  "description": "Production administration platform for the Digital Control Android digital-wellbeing application by EW Digital Labs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

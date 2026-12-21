@@ -1,0 +1,147 @@
+export type AdminRole = 'owner' | 'support';
+
+export type PermissionKey =
+  | 'dashboard.view'
+  | 'users.view'
+  | 'analytics.view'
+  | 'diagnostics.view'
+  | 'support.manage'
+  | 'subscriptions.view'
+  | 'configuration.manage'
+  | 'notifications.manage'
+  | 'administrators.manage'
+  | 'audit.view';
+
+export interface AdminProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  active: boolean;
+  permissions: PermissionKey[];
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  createdBy?: string | null;
+  lastLoginAt?: string | null;
+  verificationSource: 'callable_function' | 'firestore_registry' | 'preview_shell';
+}
+
+export type AuthGateStatus =
+  | 'loading'
+  | 'signed_out'
+  | 'verifying'
+  | 'authorized'
+  | 'unauthorized'
+  | 'inactive'
+  | 'error'
+  | 'preview';
+
+export interface ManagedUser {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  provider: string;
+  status: 'active' | 'suspended' | 'unknown';
+  subscriptionTier: string | null;
+  createdAt: string | null;
+  lastActiveAt: string | null;
+  sourceCollection: string;
+}
+
+export type SupportStatus = 'open' | 'in_progress' | 'waiting_user' | 'resolved' | 'closed';
+export type SupportPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface SupportCase {
+  caseId: string;
+  userId: string;
+  userEmail?: string;
+  subject: string;
+  description: string;
+  status: SupportStatus;
+  priority: SupportPriority;
+  assignedToUid?: string;
+  assignedToName?: string;
+  internalNotes?: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export type ServiceHealthStatus = 'operational' | 'warning' | 'error' | 'not_configured' | 'unknown';
+
+export interface DiagnosticCheck {
+  id: string;
+  name: string;
+  category: 'firebase' | 'backend' | 'notifications' | 'community' | 'android';
+  status: ServiceHealthStatus;
+  summary: string;
+  detail: string;
+  checkedAt: string | null;
+}
+
+export interface AuditLogEntry {
+  eventId: string;
+  actorUid: string;
+  actorEmail?: string;
+  actorRole: AdminRole | 'system';
+  action: string;
+  targetResource: string;
+  result: 'success' | 'denied' | 'failure';
+  metadata?: Record<string, unknown>;
+  timestamp: string | null;
+}
+
+export interface NotificationRecord {
+  notificationId: string;
+  title: string;
+  body: string;
+  source:
+    | 'admin_announcement'
+    | 'community_post'
+    | 'community_announcement'
+    | 'community_comment'
+    | 'community_like';
+  audience?: 'all_users' | 'active_users' | 'specific_user';
+  status: 'queued' | 'sent' | 'partial' | 'failed';
+  targetCount?: number;
+  successCount?: number;
+  failureCount?: number;
+  createdBy?: string;
+  createdAt: string | null;
+}
+
+export interface AppConfiguration {
+  key: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  minimumAndroidVersion: string;
+  latestAndroidVersion: string;
+  communityEnabled: boolean;
+  supportSubmissionEnabled: boolean;
+  announcementsEnabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface FeatureInventoryItem {
+  id: string;
+  feature: string;
+  domain: string;
+  executionLayer: 'cloud_backend' | 'local_device' | 'hybrid' | 'awaiting_backend';
+  implementationStatus: 'existing_trigger' | 'client_only' | 'proposed_collection' | 'unverified';
+  dataSource: string;
+  adminCapability: string;
+  notes: string;
+}
+
+export interface CommunityReportSummary {
+  id: string;
+  reason?: string;
+  status?: string;
+  targetType?: string;
+  createdAt: string | null;
+}
+
+export interface DateRangeOption {
+  id: 'today' | '7d' | '30d' | '90d' | 'custom';
+  label: string;
+}

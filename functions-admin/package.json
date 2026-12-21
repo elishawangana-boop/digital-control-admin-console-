@@ -1,0 +1,21 @@
+{
+  "name": "digital-control-admin-functions",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Additive Cloud Functions v2 admin handlers for Digital Control (mount alongside existing functions/index.js without overwriting community triggers).",
+  "engines": {
+    "node": "22"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "bootstrap:owner": "node lib/bootstrapOwner.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,298 @@
+{
+  "entities": {
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Server-controlled administrator registry record defining exactly one Owner or scoped Support Administrators. Never writable by client users.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email address of the administrator."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Human-readable name shown in the console."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "support"],
+          "description": "Strictly either owner (singleton) or support."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the administrator can currently access the console."
+        },
+        "permissions": {
+          "type": "array",
+          "description": "Explicit least-privilege permission keys assigned by the server."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "permissions", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable append-only audit log entry created strictly by trusted backend Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["owner", "support", "system"]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "targetResource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "result": {
+          "type": "string",
+          "enum": ["success", "denied", "failure"]
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Non-sensitive contextual attributes."
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["eventId", "actorUid", "actorRole", "action", "targetResource", "result", "timestamp"]
+    },
+    "SupportCase": {
+      "title": "SupportCase",
+      "description": "Customer support ticket tracked by Support and Owner administrators.",
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "in_progress", "waiting_user", "resolved", "closed"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "normal", "high", "urgent"]
+        },
+        "assignedToUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedToName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "internalNotes": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["caseId", "userId", "subject", "description", "status", "priority", "createdAt", "updatedAt"]
+    },
+    "AppConfiguration": {
+      "title": "AppConfiguration",
+      "description": "Server-controlled application configuration document managed exclusively by the Owner Administrator.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maintenanceMode": {
+          "type": "boolean"
+        },
+        "maintenanceMessage": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "minimumAndroidVersion": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "latestAndroidVersion": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "communityEnabled": {
+          "type": "boolean"
+        },
+        "supportSubmissionEnabled": {
+          "type": "boolean"
+        },
+        "announcementsEnabled": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["key", "maintenanceMode", "updatedAt"]
+    },
+    "NotificationHistory": {
+      "title": "NotificationHistory",
+      "description": "Administrative notification dispatch history and delivery outcomes preserving existing community notification policy.",
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "source": {
+          "type": "string",
+          "enum": ["admin_announcement", "community_post", "community_announcement", "community_comment", "community_like"]
+        },
+        "audience": {
+          "type": "string",
+          "enum": ["all_users", "active_users", "specific_user"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "sent", "partial", "failed"]
+        },
+        "targetCount": {
+          "type": "number"
+        },
+        "successCount": {
+          "type": "number"
+        },
+        "failureCount": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["notificationId", "title", "body", "source", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "Proposed trusted administrator registry. Readable by the owning signed-in admin (self-check) and the singleton Owner. Client writes are denied; mutations run through Cloud Functions v2."
+    },
+    "/adminAuditLogs/{eventId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Proposed immutable append-only audit logs. Owner read-only; all client writes and deletes strictly forbidden."
+    },
+    "/supportCases/{caseId}": {
+      "schema": { "$ref": "#/entities/SupportCase" },
+      "description": "Proposed customer support tickets. Readable/manageable by active admins with support.manage permission."
+    },
+    "/appConfiguration/{configKey}": {
+      "schema": { "$ref": "#/entities/AppConfiguration" },
+      "description": "Proposed server-controlled configuration documents. Writable strictly by the Owner via Cloud Functions v2."
+    },
+    "/notificationHistory/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationHistory" },
+      "description": "Proposed administrative notification dispatch log alongside existing community notification collections."
+    }
+  }
+}

@@ -1,0 +1,167 @@
+rules_version = '2';
+
+// DRAFT ONLY — DO NOT DEPLOY DIRECTLY OVER PRODUCTION RULES.
+// This file documents the proposed least-privilege ruleset for NEW Admin Console collections ONLY.
+// Merge manually with the existing Digital Control Android rules after reviewing existing collections
+// (users, community posts, comments, likes, reports, notifications, announcements, push deliveries)
+// and preserving the existing `admin: true` claim behavior for the Android app.
+//
+// IMPORTANT MERGE NOTES:
+// 1. All mutations to admins, adminAuditLogs, supportCases, appConfiguration, notificationHistory,
+//    and systemLocks are locked to Cloud Functions v2 (Admin SDK) so audit logging cannot be bypassed.
+// 2. When merging for production, decide whether Android clients should read `appConfiguration/global`
+//    (for maintenanceMode / minimumAndroidVersion) by explicitly granting `allow get: if configKey == 'global';`
+//    or `allow get: if isSignedIn() && configKey == 'global';`.
+// 3. End-user Android support ticket submission requires a dedicated user-facing Cloud Function
+//    (the admin `createSupportCase` handler requires `support.manage`).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — deny everything not explicitly allowed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidVersion(ver) {
+      return ver is string && ver.size() <= 32 && ver.matches('^[a-zA-Z0-9._\\-]*$');
+    }
+
+    function adminDocPath(uid) {
+      return /databases/$(database)/documents/admins/$(uid);
+    }
+
+    function hasActiveAdminRecord() {
+      return isSignedIn()
+        && exists(adminDocPath(request.auth.uid))
+        && get(adminDocPath(request.auth.uid)).data.active == true;
+    }
+
+    function isOwnerAdmin() {
+      return hasActiveAdminRecord()
+        && get(adminDocPath(request.auth.uid)).data.role == 'owner';
+    }
+
+    function hasPermission(permissionKey) {
+      return hasActiveAdminRecord()
+        && (
+          get(adminDocPath(request.auth.uid)).data.role == 'owner'
+          || (
+            get(adminDocPath(request.auth.uid)).data.role == 'support'
+            && permissionKey in get(adminDocPath(request.auth.uid)).data.permissions
+          )
+        );
+    }
+
+    // ---------- Entity Validation Blueprints (Reference for Backend Schema) ----------
+
+    function isValidSupportCase(data) {
+      return data.keys().hasAll(['caseId', 'userId', 'subject', 'description', 'status', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'caseId', 'userId', 'userEmail', 'subject', 'description',
+          'status', 'priority', 'assignedToUid', 'assignedToName',
+          'internalNotes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.caseId)
+        && isValidId(data.userId)
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 254))
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 160
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 4000
+        && data.status in ['open', 'in_progress', 'waiting_user', 'resolved', 'closed']
+        && data.priority in ['low', 'normal', 'high', 'urgent']
+        && (!('assignedToUid' in data) || isValidId(data.assignedToUid))
+        && (!('assignedToName' in data) || (data.assignedToName is string && data.assignedToName.size() <= 100))
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 4000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfiguration(data) {
+      return data.keys().hasAll(['key', 'maintenanceMode', 'updatedAt'])
+        && data.keys().hasOnly([
+          'key', 'maintenanceMode', 'maintenanceMessage', 'minimumAndroidVersion',
+          'latestAndroidVersion', 'communityEnabled', 'supportSubmissionEnabled',
+          'announcementsEnabled', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.key)
+        && data.maintenanceMode is bool
+        && (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 500))
+        && (!('minimumAndroidVersion' in data) || isValidVersion(data.minimumAndroidVersion))
+        && (!('latestAndroidVersion' in data) || isValidVersion(data.latestAndroidVersion))
+        && (!('communityEnabled' in data) || data.communityEnabled is bool)
+        && (!('supportSubmissionEnabled' in data) || data.supportSubmissionEnabled is bool)
+        && (!('announcementsEnabled' in data) || data.announcementsEnabled is bool)
+        && (!('updatedBy' in data) || isValidId(data.updatedBy))
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Proposed Admin Console Collections ----------
+
+    // Internal Bootstrap / Singleton Locks (server-only, never accessible from clients):
+    match /systemLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // Trusted Administrator Registry:
+    // - Self-get allowed for signed-in verified users solely to verify their own status.
+    // - Listing all admins is restricted strictly to the active Owner.
+    // - ALL client writes are denied; mutations MUST happen via Cloud Functions v2 (Admin SDK).
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (
+        request.auth.uid == adminUid || isOwnerAdmin()
+      );
+      allow list: if isOwnerAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Append-only Audit Logs:
+    // - Strictly Owner read-only.
+    // - ALL client writes, updates, and deletes are denied forever.
+    match /adminAuditLogs/{eventId} {
+      allow get: if isValidId(eventId) && isOwnerAdmin();
+      allow list: if isOwnerAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Customer Support Cases:
+    // - Active admins with `support.manage` can view cases.
+    // - ALL client creates, updates, and deletes are denied so mutations strictly pass
+    //   through Cloud Functions v2 (`createSupportCase`, `updateSupportCase`), preserving
+    //   audit logs, role validation, and the closed-case terminal-state lock.
+    match /supportCases/{caseId} {
+      allow get: if isValidId(caseId) && hasPermission('support.manage');
+      allow list: if hasPermission('support.manage');
+      allow create, update, delete: if false;
+    }
+
+    // Server-controlled App Configuration:
+    // - Admin read-only by default in draft; during production merge, add explicit
+    //   read access for Android clients on `/appConfiguration/global` if required.
+    // - ALL client writes are denied so changes strictly pass through `updateRemoteConfiguration`
+    //   and record immutable audit log entries.
+    match /appConfiguration/{configKey} {
+      allow get: if isValidId(configKey) && hasActiveAdminRecord();
+      allow list: if hasActiveAdminRecord();
+      allow create, update, delete: if false;
+    }
+
+    // Notification Dispatch History:
+    // - Strictly Owner read-only (mirrors `notifications.manage`).
+    // - Written exclusively by Cloud Functions v2.
+    match /notificationHistory/{notificationId} {
+      allow get: if isValidId(notificationId) && hasPermission('notifications.manage');
+      allow list: if hasPermission('notifications.manage');
+      allow create, update, delete: if false;
+    }
+  }
+}

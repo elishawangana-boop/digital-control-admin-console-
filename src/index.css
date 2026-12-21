@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+@theme {
+  --color-dc-bg: #0c0e17;
+  --color-dc-card: #171a27;
+  --color-dc-surface: #1f2333;
+  --color-dc-border: #272c40;
+  --color-dc-violet: #9164ff;
+  --color-dc-blue: #4b91ff;
+  --color-dc-cyan: #3ccddc;
+  --color-dc-green: #46d291;
+  --color-dc-red: #f56473;
+  --color-dc-orange: #ffaf50;
+  --color-dc-text: #f1f3f9;
+  --color-dc-secondary: #a5aab9;
+  --color-dc-muted: #6f768c;
+
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  background-color: #0c0e17;
+  color: #f1f3f9;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: #0c0e17;
+  color: #f1f3f9;
+  font-family: var(--font-sans);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars suited for dark console surfaces */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0c0e17;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #272c40;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #363d56;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
