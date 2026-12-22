@@ -22,8 +22,12 @@ Do **not** replace `functions/index.js` or alter its four community triggers:
    npm install
    npm run build
    ```
-3. To provision the singleton Owner **once** from a trusted terminal authenticated with Application Default Credentials:
+3. Run the **dry-run** first from a trusted terminal or Google Cloud Shell using Application Default Credentials (writes nothing):
    ```bash
-   OWNER_EMAIL="elishawangana@gmail.com" OWNER_NAME="EW Digital Labs" npm run bootstrap:owner
+   OWNER_EMAIL="<verified-owner-email>" OWNER_UID="<firebase-auth-uid>" OWNER_NAME="EW Digital Labs" npm run bootstrap:owner:dry-run
    ```
-4. Only after explicit review, re-export the admin handlers additively from your existing `functions/index.js` (or deploy them as a named codebase in `firebase.json` so existing triggers remain untouched).
+4. After verifying dry-run output, execute the **one-time** Owner bootstrap with explicit confirmation:
+   ```bash
+   OWNER_EMAIL="<verified-owner-email>" OWNER_UID="<firebase-auth-uid>" OWNER_NAME="EW Digital Labs" CONFIRM_BOOTSTRAP=YES npm run bootstrap:owner
+   ```
+5. Only after explicit review, re-export the admin handlers additively from your existing `functions/index.js` (or deploy them as a named codebase in `firebase.json` so existing triggers remain untouched).

@@ -44,7 +44,9 @@ service cloud.firestore {
     function hasActiveAdminRecord() {
       return isSignedIn()
         && exists(adminDocPath(request.auth.uid))
-        && get(adminDocPath(request.auth.uid)).data.active == true;
+        && get(adminDocPath(request.auth.uid)).data.active == true
+        && get(adminDocPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(adminDocPath(request.auth.uid)).data.role in ['owner', 'support'];
     }
 
     function isOwnerAdmin() {

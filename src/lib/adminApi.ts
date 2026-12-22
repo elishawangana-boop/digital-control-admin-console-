@@ -112,8 +112,11 @@ function mapAdminDoc(
   if (data.role !== 'owner' && data.role !== 'support') {
     return null;
   }
+  if (typeof data.uid === 'string' && data.uid !== id) {
+    return null;
+  }
   return {
-    uid: typeof data.uid === 'string' ? data.uid : id,
+    uid: id,
     email: typeof data.email === 'string' ? data.email : '',
     displayName: typeof data.displayName === 'string' ? data.displayName : 'Administrator',
     role: data.role,
@@ -166,10 +169,14 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
     }
     if (code !== 'functions/not-found' && code !== 'functions/unimplemented') {
       const classified = classifyError(callableError);
+      const hint =
+        code === 'functions/internal'
+          ? ' Ensure the getAdminProfile Cloud Function is deployed on europe-west2.'
+          : '';
       return {
         profile: null,
         reason: 'error',
-        message: classified.message,
+        message: `${classified.message}${hint}`,
       };
     }
   }
@@ -186,11 +193,11 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
       };
     }
     const mapped = mapAdminDoc(snap.id, snap.data(), 'firestore_registry');
-    if (!mapped) {
+    if (!mapped || mapped.uid !== uid) {
       return {
         profile: null,
         reason: 'not_registered',
-        message: `Administrator record at /${path} has an invalid role.`,
+        message: `Administrator record at /${path} has an invalid role or mismatched UID.`,
       };
     }
     return {

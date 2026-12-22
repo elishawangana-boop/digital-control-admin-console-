@@ -9,6 +9,7 @@
   "main": "lib/index.js",
   "scripts": {
     "build": "tsc",
+    "bootstrap:owner:dry-run": "DRY_RUN=true node lib/bootstrapOwner.js",
     "bootstrap:owner": "node lib/bootstrapOwner.js"
   },
   "dependencies": {

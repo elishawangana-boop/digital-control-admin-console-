@@ -217,7 +217,7 @@ test('validateRemoteConfigInput rejects invalid version characters', () => {
   );
 });
 
-// 13. bootstrapOwner uses Firestore transaction, singleton lock, tx.create, disabled check, and confirm guard
+// 13. bootstrapOwner uses Firestore transaction, singleton lock, tx.create, UID/project/email/disabled checks, and confirm guard
 test('bootstrapOwner.ts enforces transactional non-overwrite Owner provisioning', () => {
   const src = fs.readFileSync(path.resolve('functions-admin/src/bootstrapOwner.ts'), 'utf8');
   assert.match(src, /runTransaction\(/);
@@ -226,11 +226,15 @@ test('bootstrapOwner.ts enforces transactional non-overwrite Owner provisioning'
   assert.match(src, /tx\.create\(ownerRef/);
   assert.match(src, /tx\.create\(auditRef/);
   assert.equal(/\.set\(/.test(src), false, 'bootstrapOwner must never call .set()');
+  assert.match(src, /assertProjectMatch/);
+  assert.match(src, /OWNER_UID/);
+  assert.match(src, /user\.uid !== expectedUid/);
   assert.match(src, /user\.disabled/);
   assert.match(src, /user\.emailVerified/);
   assert.match(src, /CONFIRM_BOOTSTRAP/);
   assert.match(src, /DRY_RUN/);
   assert.equal(/setCustomUserClaims/.test(src), false, 'must never assign legacy admin: true claim');
+  assert.equal(/elishawangana@gmail\.com/i.test(src), false, 'bootstrapOwner must not hardcode personal email');
 });
 
 // 14. Cloud Functions v2 preserve security invariants across all 9 handlers
@@ -251,6 +255,7 @@ test('functions-admin/src/index.ts enforces transactions, closed-case lock, stri
     assert.match(src, new RegExp(`export const ${fnName}\\s*=\\s*onCall`));
   }
   assert.equal(/setCustomUserClaims/.test(src), false, 'must never assign legacy admin: true claim');
+  assert.match(src, /data\.uid !== undefined && data\.uid !== uid/);
   assert.match(src, /tx\.create\(targetRef/);
   assert.match(src, /previousStatus === 'closed' && actor\.role !== 'owner'/);
   assert.match(src, /requireStrictBoolean\(\s*payload\.active,\s*'active'\s*\)/);
@@ -262,11 +267,13 @@ test('functions-admin/src/index.ts enforces transactions, closed-case lock, stri
   assert.match(src, /ensureUserExists/);
 });
 
-// 15. adminApi removes unsafe direct Firestore updateDoc fallback
+// 15. adminApi removes unsafe direct Firestore updateDoc fallback and checks UID match
 test('adminApi.ts removes direct Firestore updateDoc fallback on supportCases', () => {
   const src = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
   assert.equal(/updateDoc\(/.test(src), false, 'adminApi must not bypass Cloud Functions with updateDoc');
   assert.match(src, /httpsCallable\(functions, 'updateSupportCase'\)/);
+  assert.match(src, /typeof data\.uid === 'string' && data\.uid !== id/);
+  assert.match(src, /mapped\.uid !== uid/);
 });
 
 // 16. Preview Mode is restricted to development builds only
@@ -278,7 +285,7 @@ test('Preview Mode is strictly gated behind import.meta.env.DEV', () => {
   assert.match(loginView, /IS_PREVIEW_MODE_ALLOWED &&/);
 });
 
-// 17. DRAFT_firestore.rules locks direct client writes and validates IDs/versions
+// 17. DRAFT_firestore.rules locks direct client writes, binds UID/role, and validates IDs/versions
 test('DRAFT_firestore.rules locks client writes on admin collections and systemLocks', () => {
   const rules = fs.readFileSync(path.resolve('DRAFT_firestore.rules'), 'utf8');
   assert.match(rules, /match \/systemLocks\/\{lockId\}[\s\S]*?allow read, write: if false;/);
@@ -287,6 +294,8 @@ test('DRAFT_firestore.rules locks client writes on admin collections and systemL
   assert.match(rules, /match \/supportCases\/\{caseId\}[\s\S]*?allow create, update, delete: if false;/);
   assert.match(rules, /match \/appConfiguration\/\{configKey\}[\s\S]*?allow create, update, delete: if false;/);
   assert.match(rules, /match \/notificationHistory\/\{notificationId\}[\s\S]*?allow create, update, delete: if false;/);
+  assert.match(rules, /data\.uid == request\.auth\.uid/);
+  assert.match(rules, /data\.role in \['owner', 'support'\]/);
   assert.match(rules, /isValidId\(data\.assignedToUid\)/);
   assert.match(rules, /isValidId\(data\.updatedBy\)/);
   assert.match(rules, /isValidVersion\(data\.minimumAndroidVersion\)/);
@@ -315,6 +324,30 @@ test('frontend src/ contains no hardcoded Owner email or private key markers', (
     assert.equal(/@gmail\.com/i.test(content), false, `Found hardcoded gmail address in ${file}`);
     assert.equal(/PRIVATE KEY/.test(content), false, `Found private key marker in ${file}`);
     assert.equal(/firebase-admin/.test(content), false, `Found firebase-admin import in ${file}`);
+  }
+});
+
+// 20. Exact 10 Owner permissions match across frontend constants, bootstrapOwner, and Cloud Functions
+test('exact 10 Owner permissions stay synchronized across frontend and backend', () => {
+  const expected = [
+    'dashboard.view',
+    'users.view',
+    'analytics.view',
+    'diagnostics.view',
+    'support.manage',
+    'subscriptions.view',
+    'configuration.manage',
+    'notifications.manage',
+    'administrators.manage',
+    'audit.view',
+  ];
+  assert.deepEqual(OWNER_PERMISSIONS, expected);
+
+  const bootstrapSrc = fs.readFileSync(path.resolve('functions-admin/src/bootstrapOwner.ts'), 'utf8');
+  const fnSrc = fs.readFileSync(path.resolve('functions-admin/src/index.ts'), 'utf8');
+  for (const perm of expected) {
+    assert.match(bootstrapSrc, new RegExp(`'${perm.replace('.', '\\.')}'`), `Missing ${perm} in bootstrapOwner.ts`);
+    assert.match(fnSrc, new RegExp(`'${perm.replace('.', '\\.')}'`), `Missing ${perm} in functions-admin/src/index.ts`);
   }
 });
 
