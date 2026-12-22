@@ -70,7 +70,7 @@ export function OverviewPage() {
       const [u, s, r, n, auditRes, caseRes] = await Promise.all([
         hasPermission('users.view') ? safeCountCollection('users') : Promise.resolve(null),
         hasPermission('support.manage') ? safeCountCollection('supportCases') : Promise.resolve(null),
-        hasPermission('dashboard.view') ? safeCountCollection('reports') : Promise.resolve(null),
+        hasPermission('analytics.view') ? safeCountCollection('communityReports') : Promise.resolve(null),
         hasPermission('notifications.manage') ? safeCountCollection('notificationHistory') : Promise.resolve(null),
         hasPermission('audit.view') ? fetchAuditLogs(5) : Promise.resolve(null),
         hasPermission('support.manage') ? fetchSupportCases(5) : Promise.resolve(null),

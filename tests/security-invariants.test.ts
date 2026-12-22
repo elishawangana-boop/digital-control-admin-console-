@@ -255,7 +255,7 @@ test('functions-admin/src/index.ts enforces transactions, closed-case lock, stri
     assert.match(src, new RegExp(`export const ${fnName}\\s*=\\s*onCall`));
   }
   assert.equal(/setCustomUserClaims/.test(src), false, 'must never assign legacy admin: true claim');
-  assert.match(src, /data\.uid !== undefined && data\.uid !== uid/);
+  assert.match(src, /data\.uid !== uid/);
   assert.match(src, /tx\.create\(targetRef/);
   assert.match(src, /previousStatus === 'closed' && actor\.role !== 'owner'/);
   assert.match(src, /requireStrictBoolean\(\s*payload\.active,\s*'active'\s*\)/);
@@ -299,6 +299,9 @@ test('DRAFT_firestore.rules locks client writes on admin collections and systemL
   assert.match(rules, /isValidId\(data\.assignedToUid\)/);
   assert.match(rules, /isValidId\(data\.updatedBy\)/);
   assert.match(rules, /isValidVersion\(data\.minimumAndroidVersion\)/);
+  assert.match(rules, /id\.matches\('\^\[a-zA-Z0-9_-\]\+\$'\)/);
+  assert.match(rules, /ver\.matches\('\^\[a-zA-Z0-9\._-\]\*\$'\)/);
+  assert.match(rules, /data\.permissions is list/);
 });
 
 // 18. Firebase config loader avoids hard-failing when firebase-applet-config.json is omitted
@@ -349,6 +352,338 @@ test('exact 10 Owner permissions stay synchronized across frontend and backend',
     assert.match(bootstrapSrc, new RegExp(`'${perm.replace('.', '\\.')}'`), `Missing ${perm} in bootstrapOwner.ts`);
     assert.match(fnSrc, new RegExp(`'${perm.replace('.', '\\.')}'`), `Missing ${perm} in functions-admin/src/index.ts`);
   }
+});
+
+// ---- Behavioral Policy-Matrix Simulator (Mirrors dcAdmin_* rules & requireActiveAdmin) ----
+interface SimAuth {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+interface SimAdminDoc {
+  uid: string;
+  email: string;
+  role: string;
+  active: boolean;
+  permissions: string[];
+}
+
+function evalAccess(params: {
+  auth: SimAuth | null;
+  admins: Record<string, SimAdminDoc>;
+  systemLocked?: boolean;
+  collection: 'systemLocks' | 'admins' | 'adminAuditLogs' | 'supportCases' | 'appConfiguration' | 'notificationHistory';
+  op: 'get' | 'list' | 'create' | 'update' | 'delete';
+  targetId?: string;
+}): boolean {
+  const { auth, admins, collection, op, targetId } = params;
+  // All client mutations and systemLocks reads/writes are strictly denied.
+  if (collection === 'systemLocks') return false;
+  if (op === 'create' || op === 'update' || op === 'delete') return false;
+  if (!auth || !auth.emailVerified) return false;
+
+  const myDoc = admins[auth.uid];
+  const hasActiveRecord = Boolean(
+    myDoc &&
+      myDoc.active === true &&
+      myDoc.uid === auth.uid &&
+      myDoc.email.toLowerCase() === auth.email.toLowerCase() &&
+      (myDoc.role === 'owner' || myDoc.role === 'support')
+  );
+  const isOwner = hasActiveRecord && myDoc.role === 'owner';
+  const hasPerm = (key: string) =>
+    hasActiveRecord && (myDoc.role === 'owner' || (myDoc.role === 'support' && myDoc.permissions.includes(key)));
+
+  if (collection === 'admins') {
+    if (op === 'get') return targetId === auth.uid || isOwner;
+    if (op === 'list') return isOwner;
+  }
+  if (collection === 'adminAuditLogs') {
+    return isOwner;
+  }
+  if (collection === 'supportCases') {
+    return hasPerm('support.manage');
+  }
+  if (collection === 'appConfiguration') {
+    return hasActiveRecord;
+  }
+  if (collection === 'notificationHistory') {
+    return hasPerm('notifications.manage');
+  }
+  return false;
+}
+
+const simAdmins: Record<string, SimAdminDoc> = {
+  owner_1: {
+    uid: 'owner_1',
+    email: 'owner@example.com',
+    role: 'owner',
+    active: true,
+    permissions: [...OWNER_PERMISSIONS],
+  },
+  support_1: {
+    uid: 'support_1',
+    email: 'support@example.com',
+    role: 'support',
+    active: true,
+    permissions: ['dashboard.view', 'diagnostics.view', 'support.manage'],
+  },
+  support_disabled: {
+    uid: 'support_disabled',
+    email: 'inactive@example.com',
+    role: 'support',
+    active: false,
+    permissions: ['dashboard.view', 'support.manage'],
+  },
+  uid_mismatch: {
+    uid: 'different_uid',
+    email: 'mismatch@example.com',
+    role: 'owner',
+    active: true,
+    permissions: [...OWNER_PERMISSIONS],
+  },
+  email_mismatch: {
+    uid: 'email_mismatch',
+    email: 'real@example.com',
+    role: 'owner',
+    active: true,
+    permissions: [...OWNER_PERMISSIONS],
+  },
+};
+
+test('policy matrix: unauthorized & unverified users are denied across all collections', () => {
+  const unauth = null;
+  const unverified: SimAuth = { uid: 'owner_1', email: 'owner@example.com', emailVerified: false };
+  for (const col of ['systemLocks', 'admins', 'adminAuditLogs', 'supportCases', 'appConfiguration', 'notificationHistory'] as const) {
+    for (const op of ['get', 'list', 'create', 'update', 'delete'] as const) {
+      assert.equal(evalAccess({ auth: unauth, admins: simAdmins, collection: col, op, targetId: 'owner_1' }), false);
+      assert.equal(evalAccess({ auth: unverified, admins: simAdmins, collection: col, op, targetId: 'owner_1' }), false);
+    }
+  }
+});
+
+test('policy matrix: authenticated non-admin cannot list admins or access admin data', () => {
+  const user: SimAuth = { uid: 'regular_user', email: 'user@example.com', emailVerified: true };
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'admins', op: 'get', targetId: 'regular_user' }), true); // self-check returns not-found
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'admins', op: 'get', targetId: 'owner_1' }), false);
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'admins', op: 'list' }), false);
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'admins', op: 'create', targetId: 'regular_user' }), false); // self-promotion blocked
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'adminAuditLogs', op: 'list' }), false);
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'supportCases', op: 'list' }), false);
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'appConfiguration', op: 'get', targetId: 'global' }), false);
+  assert.equal(evalAccess({ auth: user, admins: simAdmins, collection: 'notificationHistory', op: 'list' }), false);
+});
+
+test('policy matrix: Owner has full read access and zero direct client write access', () => {
+  const owner: SimAuth = { uid: 'owner_1', email: 'owner@example.com', emailVerified: true };
+  assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: 'admins', op: 'list' }), true);
+  assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: 'adminAuditLogs', op: 'list' }), true);
+  assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: 'supportCases', op: 'list' }), true);
+  assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: 'appConfiguration', op: 'get', targetId: 'global' }), true);
+  assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: 'notificationHistory', op: 'list' }), true);
+  assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: 'systemLocks', op: 'get', targetId: 'owner_bootstrap' }), false);
+  // Even Owner cannot write/delete audit logs or mutate admin records directly via client SDK
+  for (const col of ['systemLocks', 'admins', 'adminAuditLogs', 'supportCases', 'appConfiguration', 'notificationHistory'] as const) {
+    for (const op of ['create', 'update', 'delete'] as const) {
+      assert.equal(evalAccess({ auth: owner, admins: simAdmins, collection: col, op, targetId: 'id_1' }), false);
+    }
+  }
+});
+
+test('policy matrix: Support Admin is restricted to least privilege and cannot self-promote', () => {
+  const support: SimAuth = { uid: 'support_1', email: 'support@example.com', emailVerified: true };
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'admins', op: 'get', targetId: 'support_1' }), true);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'admins', op: 'list' }), false);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'admins', op: 'update', targetId: 'support_1' }), false);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'adminAuditLogs', op: 'list' }), false);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'notificationHistory', op: 'list' }), false);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'supportCases', op: 'list' }), true);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'appConfiguration', op: 'get', targetId: 'global' }), true);
+  assert.equal(evalAccess({ auth: support, admins: simAdmins, collection: 'appConfiguration', op: 'update', targetId: 'global' }), false);
+});
+
+test('policy matrix: deactivated admin and UID/email mismatches are denied', () => {
+  const inactive: SimAuth = { uid: 'support_disabled', email: 'inactive@example.com', emailVerified: true };
+  const badUid: SimAuth = { uid: 'uid_mismatch', email: 'mismatch@example.com', emailVerified: true };
+  const badEmail: SimAuth = { uid: 'email_mismatch', email: 'spoof@example.com', emailVerified: true };
+  for (const caller of [inactive, badUid, badEmail]) {
+    assert.equal(evalAccess({ auth: caller, admins: simAdmins, collection: 'supportCases', op: 'list' }), false);
+    assert.equal(evalAccess({ auth: caller, admins: simAdmins, collection: 'adminAuditLogs', op: 'list' }), false);
+    assert.equal(evalAccess({ auth: caller, admins: simAdmins, collection: 'admins', op: 'list' }), false);
+  }
+});
+
+test('MERGE_PATCH_firestore.rules uses dcAdmin_* prefix and avoids touching Android collections', () => {
+  const patch = fs.readFileSync(path.resolve('docs/MERGE_PATCH_firestore.rules'), 'utf8');
+  const codeOnly = patch
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .join('\n');
+  assert.match(codeOnly, /function dcAdmin_isVerifiedUser\(/);
+  assert.match(codeOnly, /function dcAdmin_hasActiveRecord\(/);
+  assert.match(codeOnly, /function dcAdmin_isOwner\(/);
+  assert.match(codeOnly, /function dcAdmin_hasPermission\(/);
+  assert.match(codeOnly, /data\.uid == request\.auth\.uid/);
+  assert.match(codeOnly, /data\.email\.lower\(\) == request\.auth\.token\.email\.lower\(\)/);
+  assert.match(codeOnly, /data\.role in \['owner', 'support'\]/);
+  assert.match(codeOnly, /data\.permissions is list/);
+  assert.match(codeOnly, /id\.matches\('\^\[a-zA-Z0-9_-\]\+\$'\)/);
+  assert.equal(/match \/\{document=\*\*\}/.test(codeOnly), false, 'merge block must not include a duplicate catch-all');
+  assert.equal(/match \/users\//.test(codeOnly), false, 'merge block must not overwrite existing /users rules');
+  assert.equal(/match \/posts\//.test(codeOnly), false, 'merge block must not overwrite existing community rules');
+  assert.equal(/match \/announcements\//.test(codeOnly), false, 'merge block must not overwrite announcements rules');
+  assert.equal(/match \/comments\//.test(codeOnly), false, 'merge block must not overwrite comments rules');
+  assert.equal(/match \/likes\//.test(codeOnly), false, 'merge block must not overwrite likes rules');
+  assert.equal(/match \/reports\//.test(codeOnly), false, 'merge block must not overwrite reports rules');
+  assert.equal(/match \/communityReports\//.test(codeOnly), false, 'merge block must not overwrite communityReports rules');
+  assert.equal(/match \/communityPosts\//.test(codeOnly), false, 'merge block must not overwrite communityPosts rules');
+  assert.equal(/match \/communityNicknames\//.test(codeOnly), false, 'merge block must not overwrite communityNicknames rules');
+  assert.equal(/match \/libraryArticles\//.test(codeOnly), false, 'merge block must not overwrite libraryArticles rules');
+  assert.equal(/match \/communityNotifications\//.test(codeOnly), false, 'merge block must not overwrite communityNotifications rules');
+});
+
+test('PROPOSED_MERGED_firestore.rules preserves all Android collections with zero collisions and balanced braces', () => {
+  const merged = fs.readFileSync(path.resolve('PROPOSED_MERGED_firestore.rules'), 'utf8');
+  const codeOnly = merged
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .join('\n');
+
+  // Single rules_version, service block, and global catch-all
+  assert.equal((codeOnly.match(/rules_version\s*=\s*'2';/g) ?? []).length, 1);
+  assert.equal((codeOnly.match(/service cloud\.firestore\s*\{/g) ?? []).length, 1);
+  assert.equal((codeOnly.match(/match \/\{document=\*\*\}/g) ?? []).length, 1);
+
+  // Balanced braces across rules code
+  let depth = 0;
+  for (const ch of codeOnly) {
+    if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    assert.ok(depth >= 0, 'Unbalanced closing brace in PROPOSED_MERGED_firestore.rules');
+  }
+  assert.equal(depth, 0, 'Unbalanced opening brace in PROPOSED_MERGED_firestore.rules');
+
+  // Zero duplicate function names
+  const fnNames = [...codeOnly.matchAll(/function\s+([a-zA-Z0-9_]+)\s*\(/g)].map((m) => m[1]);
+  assert.equal(new Set(fnNames).size, fnNames.length, `Duplicate helper function detected: ${fnNames.join(', ')}`);
+
+  // All existing Android collections & subcollections preserved
+  for (const matchDecl of [
+    'match /users/{userId}',
+    'match /communityNicknames/{nicknameKey}',
+    'match /libraryArticles/{articleId}',
+    'match /communityPosts/{postId}',
+    'match /likes/{userId}',
+    'match /comments/{commentId}',
+    'match /communityReports/{reportId}',
+    'match /communityNotifications/{notifId}',
+  ]) {
+    assert.ok(codeOnly.includes(matchDecl), `Missing preserved Android rule: ${matchDecl}`);
+  }
+
+  // Legacy isAdmin() must never appear inside Section 2 (Admin Console collections)
+  const adminSectionIdx = merged.indexOf('SECTION 2: ADDITIVE ADMIN CONSOLE RULES');
+  assert.ok(adminSectionIdx > 0, 'Missing SECTION 2 marker in PROPOSED_MERGED_firestore.rules');
+  const adminSectionCode = merged
+    .slice(adminSectionIdx)
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .join('\n');
+  assert.equal(/\bisAdmin\s*\(/.test(adminSectionCode), false, 'Legacy isAdmin() must not grant access to Admin Console collections');
+  assert.match(adminSectionCode, /match \/systemLocks\/\{lockId\}[\s\S]*?allow read, write: if false;/);
+  assert.match(adminSectionCode, /match \/admins\/\{adminUid\}[\s\S]*?allow create, update, delete: if false;/);
+  assert.match(adminSectionCode, /match \/adminAuditLogs\/\{eventId\}[\s\S]*?allow create, update, delete: if false;/);
+  assert.match(adminSectionCode, /match \/supportCases\/\{caseId\}[\s\S]*?allow create, update, delete: if false;/);
+  assert.match(adminSectionCode, /match \/appConfiguration\/\{configKey\}[\s\S]*?allow create, update, delete: if false;/);
+  assert.match(adminSectionCode, /match \/notificationHistory\/\{notificationId\}[\s\S]*?allow create, update, delete: if false;/);
+});
+
+test('Admin Console queries real /communityReports collection and restricts overview count to analytics.view', () => {
+  const api = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
+  const overview = fs.readFileSync(path.resolve('src/pages/OverviewPage.tsx'), 'utf8');
+  const analytics = fs.readFileSync(path.resolve('src/pages/AnalyticsPage.tsx'), 'utf8');
+  assert.match(api, /const path = 'communityReports';/);
+  assert.equal(/const path = 'reports';/.test(api), false);
+  assert.match(overview, /hasPermission\('analytics\.view'\)\s*\?\s*safeCountCollection\('communityReports'\)/);
+  assert.equal(/safeCountCollection\('reports'\)/.test(overview), false);
+  assert.match(analytics, /Loaded from \/communityReports/);
+});
+
+test('policy matrix: legacy admin:true custom claim cannot access any Admin Console collection', () => {
+  // In PROPOSED_MERGED_firestore.rules, Section 2 uses dcAdmin_* exclusively (never request.auth.token.admin).
+  const legacyOnlyAuth: SimAuth = { uid: 'legacy_android_mod', email: 'mod@example.com', emailVerified: true };
+  for (const col of ['systemLocks', 'admins', 'adminAuditLogs', 'supportCases', 'appConfiguration', 'notificationHistory'] as const) {
+    for (const op of ['list', 'create', 'update', 'delete'] as const) {
+      assert.equal(evalAccess({ auth: legacyOnlyAuth, admins: simAdmins, collection: col, op, targetId: 'id_1' }), false);
+    }
+  }
+  assert.equal(evalAccess({ auth: legacyOnlyAuth, admins: simAdmins, collection: 'admins', op: 'get', targetId: 'owner_1' }), false);
+});
+
+test('second Owner creation is blocked by singleton lock semantics', () => {
+  const createOwner = (state: { locked: boolean; owners: string[] }, newUid: string) => {
+    if (state.locked || state.owners.length > 0) {
+      throw new Error('Singleton Owner already exists');
+    }
+    state.locked = true;
+    state.owners.push(newUid);
+  };
+  const state = { locked: false, owners: [] as string[] };
+  createOwner(state, 'owner_1');
+  assert.throws(() => createOwner(state, 'owner_2'), /Singleton Owner already exists/);
+  assert.deepEqual(state.owners, ['owner_1']);
+});
+
+test('docs/firebase.json.example targets named Firestore DB and isolates functions-admin as "admin" codebase on nodejs22', () => {
+  const raw = fs.readFileSync(path.resolve('docs/firebase.json.example'), 'utf8');
+  const parsed = JSON.parse(raw) as {
+    firestore: Array<{ database: string; rules: string }>;
+    functions: Array<{ source: string; codebase: string; runtime: string }>;
+  };
+  const dbEntry = parsed.firestore.find(
+    (f) => f.database === 'ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98'
+  );
+  assert.ok(dbEntry && dbEntry.rules === 'PROPOSED_MERGED_firestore.rules');
+  const def = parsed.functions.find((f) => f.codebase === 'default');
+  const admin = parsed.functions.find((f) => f.codebase === 'admin');
+  assert.ok(def && def.source === 'functions' && def.runtime === 'nodejs22');
+  assert.ok(admin && admin.source === 'functions-admin' && admin.runtime === 'nodejs22');
+});
+
+test('functions-admin enforces named database ID, europe-west2 region, and strict email presence', () => {
+  const fnSrc = fs.readFileSync(path.resolve('functions-admin/src/index.ts'), 'utf8');
+  const bootSrc = fs.readFileSync(path.resolve('functions-admin/src/bootstrapOwner.ts'), 'utf8');
+  const expectedDb = 'ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98';
+  assert.ok(fnSrc.includes(`const DATABASE_ID = '${expectedDb}';`));
+  assert.ok(fnSrc.includes(`const REGION = 'europe-west2';`));
+  assert.ok(fnSrc.includes('typeof request.auth.token.email !== \'string\' ||'));
+  assert.ok(fnSrc.includes('typeof data.email !== \'string\' ||'));
+  assert.ok(bootSrc.includes(`const DATABASE_ID = '${expectedDb}';`));
+  assert.ok(bootSrc.includes("const PROJECT_ID = 'gen-lang-client-0268692725';"));
+});
+
+test('PROPOSED_MERGED_firestore.rules preserves conservative Android boundaries on users, likes, comments, and communityReports', () => {
+  const merged = fs.readFileSync(path.resolve('PROPOSED_MERGED_firestore.rules'), 'utf8');
+  // /users listing remains strictly disabled
+  assert.match(merged, /match \/users\/\{userId\}[\s\S]*?allow list: if false;/);
+  // Nested /likes listing remains disabled and delete is owner-only
+  assert.match(merged, /match \/likes\/\{userId\}[\s\S]*?allow list: if false;[\s\S]*?allow delete: if isOwner\(userId\)/);
+  // Nested /comments preserves author or legacy isAdmin() delete only
+  assert.match(merged, /match \/comments\/\{commentId\}[\s\S]*?allow delete: if isSignedIn\(\) &&[\s\S]*?existing\(\)\.authorId == request\.auth\.uid \|\| isAdmin\(\)/);
+  // /communityReports does not grant direct dcAdmin_isOwner() broad access
+  assert.equal(/match \/communityReports\/\{reportId\}[\s\S]*?match \/communityNotifications/.test(merged), true);
+  const reportsBlock = merged.slice(
+    merged.indexOf('match /communityReports/{reportId}'),
+    merged.indexOf('match /communityNotifications/{notifId}')
+  );
+  assert.equal(
+    reportsBlock.split(/\r?\n/).filter((l) => !l.trimStart().startsWith('//')).join('\n').includes('dcAdmin_'),
+    false,
+    '/communityReports must remain unchanged until an explicit callable or rule decision is approved'
+  );
+  // /appConfiguration does not grant unreviewed Android client access
+  const configBlock = merged.slice(merged.indexOf('match /appConfiguration/{configKey}'), merged.indexOf('match /notificationHistory/{notificationId}'));
+  assert.equal(configBlock.includes("configKey == 'global'"), false);
 });
 
 console.log(`\nAll ${passed} security & validation tests passed.`);

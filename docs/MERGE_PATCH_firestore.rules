@@ -1,0 +1,128 @@
+// =============================================================================
+// DIGITAL CONTROL — ADDITIVE ADMIN CONSOLE FIRESTORE RULES MERGE BLOCK
+// =============================================================================
+// IMPORTANT:
+// - This file is NOT a full replacement for your production `firestore.rules`.
+// - Paste ONLY the helper functions and `match` blocks below INSIDE your
+//   existing `match /databases/{database}/documents { ... }` block.
+// - Do NOT remove or modify your existing Android app collections (`users`,
+//   community posts, announcements, comments, likes, reports, notifications,
+//   push deliveries), helper functions, or legacy `admin: true` claim logic.
+// - All helper functions below are prefixed with `dcAdmin_` specifically to
+//   prevent name collisions with existing Android rules helpers.
+// - Do NOT add a duplicate `match /{document=**}` catch-all if your live
+//   rules already define one.
+// =============================================================================
+
+    // ---------- Digital Control Admin Console Helpers (`dcAdmin_*`) ----------
+
+    function dcAdmin_isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function dcAdmin_isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function dcAdmin_docPath(uid) {
+      return /databases/$(database)/documents/admins/$(uid);
+    }
+
+    function dcAdmin_hasActiveRecord() {
+      return dcAdmin_isVerifiedUser()
+        && exists(dcAdmin_docPath(request.auth.uid))
+        && get(dcAdmin_docPath(request.auth.uid)).data.active == true
+        && get(dcAdmin_docPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(dcAdmin_docPath(request.auth.uid)).data.email is string
+        && request.auth.token.email is string
+        && get(dcAdmin_docPath(request.auth.uid)).data.email.lower() == request.auth.token.email.lower()
+        && get(dcAdmin_docPath(request.auth.uid)).data.role in ['owner', 'support'];
+    }
+
+    function dcAdmin_isOwner() {
+      return dcAdmin_hasActiveRecord()
+        && get(dcAdmin_docPath(request.auth.uid)).data.role == 'owner';
+    }
+
+    function dcAdmin_hasPermission(permissionKey) {
+      return dcAdmin_hasActiveRecord()
+        && (
+          get(dcAdmin_docPath(request.auth.uid)).data.role == 'owner'
+          || (
+            get(dcAdmin_docPath(request.auth.uid)).data.role == 'support'
+            && get(dcAdmin_docPath(request.auth.uid)).data.permissions is list
+            && permissionKey in get(dcAdmin_docPath(request.auth.uid)).data.permissions
+          )
+        );
+    }
+
+    // ---------- Digital Control Admin Console Collections ----------
+
+    // 1. Internal Bootstrap / Singleton Locks (strictly server-side Admin SDK only)
+    match /systemLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // 2. Trusted Administrator Registry
+    // - Verified signed-in user may `get` strictly their own `/admins/{uid}` doc.
+    // - Active Owner may `get` and `list` all admin docs.
+    // - ALL client creates, updates, and deletes are denied (Cloud Functions v2 only).
+    match /admins/{adminUid} {
+      allow get: if dcAdmin_isVerifiedUser() && dcAdmin_isValidId(adminUid) && (
+        request.auth.uid == adminUid || dcAdmin_isOwner()
+      );
+      allow list: if dcAdmin_isOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 3. Immutable Append-Only Audit Logs
+    // - Strictly active Owner read-only.
+    // - ALL client creates, updates, and deletes are denied forever.
+    match /adminAuditLogs/{eventId} {
+      allow get: if dcAdmin_isValidId(eventId) && dcAdmin_isOwner();
+      allow list: if dcAdmin_isOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 4. Customer Support Cases
+    // - Active admins holding `support.manage` (Owner or authorized Support) may read.
+    // - ALL client creates, updates, and deletes are denied so mutations strictly pass
+    //   through `createSupportCase` / `updateSupportCase` (preserving audit logs and
+    //   closed-case terminal-state lock).
+    // - NOTE: If Android users should submit support cases directly, add a separate
+    //   verified end-user Cloud Function rather than opening client creates here.
+    match /supportCases/{caseId} {
+      allow get: if dcAdmin_isValidId(caseId) && dcAdmin_hasPermission('support.manage');
+      allow list: if dcAdmin_hasPermission('support.manage');
+      allow create, update, delete: if false;
+    }
+
+    // 5. Server-Controlled App Configuration
+    // - Active admins may read.
+    // - ALL client creates, updates, and deletes are denied (`updateRemoteConfiguration` only).
+    // - OPTIONAL (review before enabling): If the Android app should read maintenanceMode
+    //   or minimumAndroidVersion from `/appConfiguration/global`, replace `allow get` below with:
+    //     allow get: if configKey == 'global' || (dcAdmin_isValidId(configKey) && dcAdmin_hasActiveRecord());
+    match /appConfiguration/{configKey} {
+      allow get: if dcAdmin_isValidId(configKey) && dcAdmin_hasActiveRecord();
+      allow list: if dcAdmin_hasActiveRecord();
+      allow create, update, delete: if false;
+    }
+
+    // 6. Notification Dispatch History
+    // - Strictly Owner / `notifications.manage` read-only.
+    // - ALL client writes are denied (written strictly by Cloud Functions v2).
+    match /notificationHistory/{notificationId} {
+      allow get: if dcAdmin_isValidId(notificationId) && dcAdmin_hasPermission('notifications.manage');
+      allow list: if dcAdmin_hasPermission('notifications.manage');
+      allow create, update, delete: if false;
+    }
+
+// =============================================================================
+// OPTIONAL NOTE FOR EXISTING `/users` AND `/communityReports` COLLECTIONS:
+// Only AFTER reviewing your live rules, if you want the Owner Admin Console
+// (`/users`, `/analytics`, `/overview`) to list account metadata or reports:
+//   - Add `|| dcAdmin_isOwner()` to `allow get, list` on your existing `/communityReports` rule.
+//   - For `/users/{userId}`, keep `allow list: if false;` and prefer reading ONLY
+//     non-sensitive fields via an Owner-only backend callable!
+// =============================================================================

@@ -1,0 +1,610 @@
+rules_version = '2';
+
+// =============================================================================
+// DIGITAL CONTROL — PROPOSED MERGED FIRESTORE SECURITY RULES (REVIEW BEFORE PUBLISH)
+// =============================================================================
+// STATUS: DRAFT / PROPOSED — DO NOT PUBLISH WITHOUT EXPLICIT OWNER APPROVAL.
+//
+// WHAT THIS FILE CONTAINS:
+// 1. ALL existing production Android Firestore rules preserved verbatim:
+//      - Global default-deny catch-all: match /{document=**}
+//      - Helpers: incoming, existing, isSignedIn, isOwner, isAdmin,
+//        isValidId, isValidNickname, isValidNicknameKey,
+//        hasRegisteredNicknameMatches, isValidTopic,
+//        isValidUserAccountProfile, isValidLibraryArticle, isValidCommunityPost
+//      - Collections: /users, /communityNicknames, /libraryArticles,
+//        /communityPosts (+ /likes, /comments), /communityReports,
+//        /communityNotifications
+//      - Legacy custom claim check `isAdmin()` (`admin: true`) untouched.
+// 2. ADDITIVE Admin Console rules block (prefixed `dcAdmin_*` — zero collisions):
+//      - /systemLocks/{lockId}               (server-only Admin SDK)
+//      - /admins/{adminUid}                  (verified self-get / Owner read; client writes denied)
+//      - /adminAuditLogs/{eventId}           (Owner read-only; immutable forever)
+//      - /supportCases/{caseId}              (`support.manage` read; client writes denied)
+//      - /appConfiguration/{configKey}       (active admin read; client writes denied)
+//      - /notificationHistory/{notifId}      (`notifications.manage` read; client writes denied)
+//
+// SECURITY VERIFICATION SUMMARY:
+// - There is NO broad `isAdmin()` wildcard rule, so legacy `admin: true` does NOT
+//   grant access to any Admin Console collection.
+// - Neither Owner nor Support Administrators receive the legacy `admin: true` claim.
+// - Existing Android `isSignedIn()` does NOT require `email_verified` (preserved);
+//   Admin Console `dcAdmin_isVerifiedUser()` strictly requires `email_verified == true`.
+// - All Admin Console writes MUST pass through Cloud Functions v2 (europe-west2).
+// - /users remains strictly owner-only (`allow list: if false`) to protect PII.
+//
+// OPTIONAL DECISIONS (NOT ENABLED BY DEFAULT — REVIEW BEFORE PUBLISHING):
+// 1. /communityReports direct Owner read access:
+//      Because bootstrapOwner.ts never sets `admin: true`, the Admin Console Owner
+//      cannot list /communityReports directly unless you add `|| dcAdmin_isOwner()`
+//      to `allow get` / `allow list` on /communityReports below, OR expose a
+//      dedicated Owner-only backend callable in functions-admin.
+// 2. /appConfiguration/global Android client read access:
+//      If the Android app should read maintenanceMode or minimumAndroidVersion,
+//      replace `allow get` on /appConfiguration/{configKey} with:
+//        allow get: if configKey == 'global' || (dcAdmin_isValidId(configKey) && dcAdmin_hasActiveRecord());
+// 3. /users directory for Admin Console:
+//      Keep `allow list: if false` on /users to preserve strict PII protection.
+//      If you later want the Owner Users page populated, expose an Owner-only
+//      Cloud Function returning strictly non-sensitive account metadata.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // SECTION 1: EXISTING PRODUCTION ANDROID RULES (PRESERVED VERBATIM)
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidNickname(nick) {
+      return nick is string &&
+             nick.size() >= 3 &&
+             nick.size() <= 24 &&
+             nick.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isValidNicknameKey(key) {
+      return key is string &&
+             key.size() >= 3 &&
+             key.size() <= 24 &&
+             key.matches('^[a-z0-9_]+$');
+    }
+
+    function hasRegisteredNicknameMatches(nick) {
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return profile != null &&
+             profile.data.communityNickname is string &&
+             profile.data.communityNickname == nick;
+    }
+
+    function isValidTopic(topic) {
+      return topic is string && topic in [
+        'Habit Building',
+        'Accountability',
+        'Study Habits',
+        'Motivation',
+        'Digital Minimalism',
+        'Personal Growth',
+        'Recovery & Relapse',
+        'Productivity',
+        'Small Wins',
+        'General Support'
+      ];
+    }
+
+    function isValidUserAccountProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.email is string &&
+             data.email.size() >= 3 &&
+             data.email.size() <= 160 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.authProvider is string &&
+             data.authProvider == 'GOOGLE' &&
+             data.cloudSyncEnabled is bool &&
+             data.activeProtectionMode is string &&
+             data.activeProtectionMode in ['EASY', 'MODERATE', 'STRICT'] &&
+             data.blockedAppsCount is int &&
+             data.blockedAppsCount >= 0 &&
+             data.blockedAppsCount <= 10000 &&
+             (!('communityNickname' in data) || isValidNickname(data.communityNickname)) &&
+             (!('communityNicknameKey' in data) || isValidNicknameKey(data.communityNicknameKey)) &&
+             (
+               (!('communityNickname' in data) && !('communityNicknameKey' in data)) ||
+               (('communityNickname' in data) && ('communityNicknameKey' in data) &&
+                 data.communityNicknameKey == data.communityNickname.lower())
+             ) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      // PII protection: strictly owner-only get; listing forbidden
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'displayName',
+                         'email',
+                         'authProvider',
+                         'cloudSyncEnabled',
+                         'activeProtectionMode',
+                         'blockedAppsCount',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'displayName',
+                         'email',
+                         'photoUrl',
+                         'authProvider',
+                         'cloudSyncEnabled',
+                         'activeProtectionMode',
+                         'blockedAppsCount',
+                         'communityNickname',
+                         'communityNicknameKey',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidUserAccountProfile(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserAccountProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().authProvider == existing().authProvider &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName',
+                         'email',
+                         'photoUrl',
+                         'cloudSyncEnabled',
+                         'activeProtectionMode',
+                         'blockedAppsCount',
+                         'communityNickname',
+                         'communityNicknameKey',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    match /communityNicknames/{nicknameKey} {
+      // Public uniqueness check (no PII stored); listing forbidden to prevent scraping
+      allow get: if isSignedIn() && isValidNicknameKey(nicknameKey);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidNicknameKey(nicknameKey) &&
+                       incoming().keys().hasAll(['userId', 'nickname', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'updatedAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidNickname(incoming().nickname) &&
+                       incoming().nickname.lower() == nicknameKey &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isValidNicknameKey(nicknameKey) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'updatedAt']) &&
+                       incoming().userId == existing().userId &&
+                       isValidNickname(incoming().nickname) &&
+                       incoming().nickname.lower() == nicknameKey &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+      allow delete: if isSignedIn() &&
+                       isValidNicknameKey(nicknameKey) &&
+                       (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    function isValidLibraryArticle(data) {
+      return data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 120 &&
+             data.category is string &&
+             data.category in ['UNDERSTANDING_BRAIN', 'BREAKING_HABITS', 'BUILDING_HABITS', 'PERSONAL_GROWTH'] &&
+             data.readMinutes is int &&
+             data.readMinutes >= 1 &&
+             data.readMinutes <= 60 &&
+             data.summary is string &&
+             data.summary.size() >= 1 &&
+             data.summary.size() <= 400 &&
+             data.content is string &&
+             data.content.size() >= 1 &&
+             data.content.size() <= 8000 &&
+             data.actionSteps is list &&
+             data.actionSteps.size() <= 10 &&
+             data.reflectionQuestions is list &&
+             data.reflectionQuestions.size() <= 8 &&
+             data.relatedIds is list &&
+             data.relatedIds.size() <= 6 &&
+             (!('learningPathId' in data) || (data.learningPathId is string && data.learningPathId.size() <= 64)) &&
+             (!('learningPathDay' in data) || (data.learningPathDay is int && data.learningPathDay >= 1 && data.learningPathDay <= 30)) &&
+             data.isVideoLesson is bool &&
+             data.createdBy is string &&
+             data.createdBy.size() >= 1 &&
+             data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /libraryArticles/{articleId} {
+      // Educational library is readable by everyone (including guests and offline cache sync)
+      allow get, list: if true;
+      // Strictly administrator-managed: ordinary members cannot create, update, or remove articles
+      allow create: if isAdmin() &&
+                       isValidId(articleId) &&
+                       incoming().keys().hasAll([
+                         'title',
+                         'category',
+                         'readMinutes',
+                         'summary',
+                         'content',
+                         'actionSteps',
+                         'reflectionQuestions',
+                         'relatedIds',
+                         'isVideoLesson',
+                         'createdBy',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title',
+                         'category',
+                         'readMinutes',
+                         'summary',
+                         'content',
+                         'actionSteps',
+                         'reflectionQuestions',
+                         'relatedIds',
+                         'learningPathId',
+                         'learningPathDay',
+                         'isVideoLesson',
+                         'createdBy',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidLibraryArticle(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(articleId) &&
+                       isValidLibraryArticle(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy;
+      allow delete: if isAdmin() && isValidId(articleId);
+    }
+
+    function isValidCommunityPost(data) {
+      return data.authorId is string &&
+             data.authorId.size() >= 1 &&
+             data.authorId.size() <= 128 &&
+             isValidNickname(data.authorNickname) &&
+             isValidTopic(data.topic) &&
+             data.body is string &&
+             data.body.size() >= 3 &&
+             data.body.size() <= 1500 &&
+             data.encouragementsCount is int &&
+             data.encouragementsCount >= 0 &&
+             data.commentsCount is int &&
+             data.commentsCount >= 0 &&
+             data.reportCount is int &&
+             data.reportCount >= 0 &&
+             data.status is string &&
+             data.status in ['ACTIVE', 'HIDDEN'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /communityPosts/{postId} {
+      // Community Support is strictly for authenticated members
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().keys().hasAll([
+                         'authorId',
+                         'authorNickname',
+                         'topic',
+                         'body',
+                         'encouragementsCount',
+                         'commentsCount',
+                         'reportCount',
+                         'status',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorId',
+                         'authorNickname',
+                         'topic',
+                         'body',
+                         'encouragementsCount',
+                         'commentsCount',
+                         'reportCount',
+                         'status',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().encouragementsCount == 0 &&
+                       incoming().commentsCount == 0 &&
+                       incoming().reportCount == 0 &&
+                       incoming().status == 'ACTIVE' &&
+                       isValidCommunityPost(incoming()) &&
+                       hasRegisteredNicknameMatches(incoming().authorNickname);
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       isValidCommunityPost(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().authorNickname == existing().authorNickname &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Author editing own post text/topic
+                         (existing().authorId == request.auth.uid &&
+                           incoming().status == existing().status &&
+                           incoming().encouragementsCount == existing().encouragementsCount &&
+                           incoming().commentsCount == existing().commentsCount &&
+                           incoming().reportCount == existing().reportCount &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'body', 'updatedAt'])) ||
+                         // Admin moderation (hide/restore)
+                         (isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         // Atomic single-step encouragement counter update
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['encouragementsCount', 'updatedAt']) &&
+                           (incoming().encouragementsCount == existing().encouragementsCount + 1 ||
+                            incoming().encouragementsCount == existing().encouragementsCount - 1)) ||
+                         // Atomic single-step comment counter update
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+                           (incoming().commentsCount == existing().commentsCount + 1 ||
+                            incoming().commentsCount == existing().commentsCount - 1)) ||
+                         // Atomic single-step report counter update
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'updatedAt']) &&
+                           incoming().reportCount == existing().reportCount + 1)
+                       );
+      allow delete: if isSignedIn() &&
+                       isValidId(postId) &&
+                       (existing().authorId == request.auth.uid || isAdmin());
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isOwner(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         incoming().userId == userId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+        allow delete: if isOwner(userId) && isValidId(userId);
+      }
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() &&
+                         isValidId(commentId) &&
+                         incoming().keys().hasAll(['postId', 'authorId', 'authorNickname', 'body', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'authorId', 'authorNickname', 'body', 'createdAt']) &&
+                         incoming().postId == postId &&
+                         incoming().authorId == request.auth.uid &&
+                         isValidNickname(incoming().authorNickname) &&
+                         incoming().body is string &&
+                         incoming().body.size() >= 1 &&
+                         incoming().body.size() <= 600 &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         hasRegisteredNicknameMatches(incoming().authorNickname);
+        allow delete: if isSignedIn() &&
+                         isValidId(commentId) &&
+                         (existing().authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    match /communityReports/{reportId} {
+      // Optional Owner read note: keep `isAdmin()` only unless you explicitly choose
+      // to add `|| dcAdmin_isOwner()` for direct Owner Console read access.
+      allow get: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().keys().hasAll([
+                         'postId',
+                         'postAuthorId',
+                         'postAuthorNickname',
+                         'postExcerpt',
+                         'reporterId',
+                         'reason',
+                         'details',
+                         'status',
+                         'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'postId',
+                         'postAuthorId',
+                         'postAuthorNickname',
+                         'postExcerpt',
+                         'reporterId',
+                         'reason',
+                         'details',
+                         'status',
+                         'createdAt'
+                       ]) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().postId is string && isValidId(incoming().postId) &&
+                       incoming().postAuthorId is string && incoming().postAuthorId.size() <= 128 &&
+                       incoming().postAuthorNickname is string && incoming().postAuthorNickname.size() <= 24 &&
+                       incoming().postExcerpt is string && incoming().postExcerpt.size() <= 200 &&
+                       incoming().reason in ['SPAM', 'HARASSMENT', 'INAPPROPRIATE', 'MISINFORMATION', 'OTHER'] &&
+                       incoming().details is string && incoming().details.size() <= 400 &&
+                       incoming().status == 'OPEN' &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+                       incoming().status in ['OPEN', 'REVIEWED', 'DISMISSED', 'REMOVED'];
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /communityNotifications/{notifId} {
+      allow get, list: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(notifId) &&
+                       incoming().keys().hasAll(['recipientId', 'actorId', 'actorNickname', 'type', 'message', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['recipientId', 'actorId', 'actorNickname', 'type', 'postId', 'message', 'read', 'createdAt']) &&
+                       incoming().recipientId is string && incoming().recipientId.size() >= 1 && incoming().recipientId.size() <= 128 &&
+                       incoming().actorId == request.auth.uid &&
+                       incoming().recipientId != request.auth.uid &&
+                       isValidNickname(incoming().actorNickname) &&
+                       incoming().read == false &&
+                       incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 200 &&
+                       (!('postId' in incoming()) || (incoming().postId is string && incoming().postId.size() <= 128)) &&
+                       (
+                         (incoming().type in ['COMMENT', 'ENCOURAGEMENT'] && hasRegisteredNicknameMatches(incoming().actorNickname)) ||
+                         (isAdmin() && incoming().type in ['NEW_POST', 'ANNOUNCEMENT'])
+                       ) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update: if isSignedIn() &&
+                       isValidId(notifId) &&
+                       existing().recipientId == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                       incoming().read is bool;
+      allow delete: if isSignedIn() &&
+                       isValidId(notifId) &&
+                       existing().recipientId == request.auth.uid;
+    }
+
+    // =========================================================================
+    // SECTION 2: ADDITIVE ADMIN CONSOLE RULES (`dcAdmin_*`)
+    // =========================================================================
+
+    function dcAdmin_isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function dcAdmin_isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function dcAdmin_docPath(uid) {
+      return /databases/$(database)/documents/admins/$(uid);
+    }
+
+    function dcAdmin_hasActiveRecord() {
+      return dcAdmin_isVerifiedUser()
+        && exists(dcAdmin_docPath(request.auth.uid))
+        && get(dcAdmin_docPath(request.auth.uid)).data.active == true
+        && get(dcAdmin_docPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(dcAdmin_docPath(request.auth.uid)).data.email is string
+        && request.auth.token.email is string
+        && get(dcAdmin_docPath(request.auth.uid)).data.email.lower() == request.auth.token.email.lower()
+        && get(dcAdmin_docPath(request.auth.uid)).data.role in ['owner', 'support'];
+    }
+
+    function dcAdmin_isOwner() {
+      return dcAdmin_hasActiveRecord()
+        && get(dcAdmin_docPath(request.auth.uid)).data.role == 'owner';
+    }
+
+    function dcAdmin_hasPermission(permissionKey) {
+      return dcAdmin_hasActiveRecord()
+        && (
+          get(dcAdmin_docPath(request.auth.uid)).data.role == 'owner'
+          || (
+            get(dcAdmin_docPath(request.auth.uid)).data.role == 'support'
+            && get(dcAdmin_docPath(request.auth.uid)).data.permissions is list
+            && permissionKey in get(dcAdmin_docPath(request.auth.uid)).data.permissions
+          )
+        );
+    }
+
+    // 1. Internal Bootstrap / Singleton Locks (strictly server-side Admin SDK only)
+    match /systemLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // 2. Trusted Administrator Registry
+    // - Verified signed-in user may `get` strictly their own `/admins/{uid}` doc.
+    // - Active Owner may `get` and `list` all admin docs.
+    // - ALL client creates, updates, and deletes are denied (Cloud Functions v2 only).
+    match /admins/{adminUid} {
+      allow get: if dcAdmin_isVerifiedUser() && dcAdmin_isValidId(adminUid) && (
+        request.auth.uid == adminUid || dcAdmin_isOwner()
+      );
+      allow list: if dcAdmin_isOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 3. Immutable Append-Only Audit Logs
+    // - Strictly active Owner read-only.
+    // - ALL client creates, updates, and deletes are denied forever.
+    match /adminAuditLogs/{eventId} {
+      allow get: if dcAdmin_isValidId(eventId) && dcAdmin_isOwner();
+      allow list: if dcAdmin_isOwner();
+      allow create, update, delete: if false;
+    }
+
+    // 4. Customer Support Cases
+    // - Active admins holding `support.manage` (Owner or authorized Support) may read.
+    // - ALL client creates, updates, and deletes are denied (Cloud Functions v2 only).
+    match /supportCases/{caseId} {
+      allow get: if dcAdmin_isValidId(caseId) && dcAdmin_hasPermission('support.manage');
+      allow list: if dcAdmin_hasPermission('support.manage');
+      allow create, update, delete: if false;
+    }
+
+    // 5. Server-Controlled App Configuration
+    // - Active admins may read.
+    // - ALL client creates, updates, and deletes are denied (`updateRemoteConfiguration` only).
+    match /appConfiguration/{configKey} {
+      allow get: if dcAdmin_isValidId(configKey) && dcAdmin_hasActiveRecord();
+      allow list: if dcAdmin_hasActiveRecord();
+      allow create, update, delete: if false;
+    }
+
+    // 6. Notification Dispatch History
+    // - Strictly Owner / `notifications.manage` read-only.
+    // - ALL client writes are denied (written strictly by Cloud Functions v2).
+    match /notificationHistory/{notificationId} {
+      allow get: if dcAdmin_isValidId(notificationId) && dcAdmin_hasPermission('notifications.manage');
+      allow list: if dcAdmin_hasPermission('notifications.manage');
+      allow create, update, delete: if false;
+    }
+  }
+}

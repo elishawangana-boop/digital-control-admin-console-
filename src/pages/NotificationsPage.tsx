@@ -98,7 +98,7 @@ export function NotificationsPage() {
       setFeedback({
         tone: 'success',
         title: 'Notification queued',
-        text: 'Announcement handed off to sendAdminNotification while preserving existing community triggers.',
+        text: 'Recorded in /notificationHistory with status "queued" via sendAdminNotification. Device push delivery requires a connected FCM worker. Existing community triggers remain untouched.',
       });
       await loadHistory();
     } catch (error) {
@@ -135,7 +135,7 @@ export function NotificationsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <SectionCard
           title="Compose announcement"
-          subtitle="Requires Owner confirmation & backend sendAdminNotification"
+          subtitle="Owner-only · Queues records via sendAdminNotification (FCM worker required for device push)"
         >
           <div className="space-y-4 text-xs">
             <label className="block space-y-1.5">
@@ -374,8 +374,8 @@ export function NotificationsPage() {
       <ConfirmDialog
         open={confirmOpen}
         title="Confirm notification dispatch"
-        description={`Send "${title.trim()}" to ${audience.replace('_', ' ')}? Duplicate safeguards are enforced by the backend hourly digest.`}
-        confirmLabel="Dispatch announcement"
+        description={`Queue "${title.trim()}" for ${audience.replace('_', ' ')} in /notificationHistory? Device push delivery requires a connected FCM worker. Duplicate safeguards are enforced by the backend hourly digest.`}
+        confirmLabel="Queue announcement"
         busy={sending}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDispatch()}

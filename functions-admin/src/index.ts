@@ -229,12 +229,12 @@ async function requireActiveAdmin(
   }
 
   const data = snap.data() ?? {};
-  if (data.uid !== undefined && data.uid !== uid) {
+  if (data.uid !== uid) {
     throw new HttpsError('permission-denied', 'Administrator record UID does not match authenticated user.');
   }
   if (
-    typeof request.auth.token.email === 'string' &&
-    typeof data.email === 'string' &&
+    typeof request.auth.token.email !== 'string' ||
+    typeof data.email !== 'string' ||
     data.email.trim().toLowerCase() !== request.auth.token.email.trim().toLowerCase()
   ) {
     throw new HttpsError('permission-denied', 'Administrator record email does not match authenticated account.');

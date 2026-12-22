@@ -30,11 +30,11 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidVersion(ver) {
-      return ver is string && ver.size() <= 32 && ver.matches('^[a-zA-Z0-9._\\-]*$');
+      return ver is string && ver.size() <= 32 && ver.matches('^[a-zA-Z0-9._-]*$');
     }
 
     function adminDocPath(uid) {
@@ -46,6 +46,9 @@ service cloud.firestore {
         && exists(adminDocPath(request.auth.uid))
         && get(adminDocPath(request.auth.uid)).data.active == true
         && get(adminDocPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(adminDocPath(request.auth.uid)).data.email is string
+        && request.auth.token.email is string
+        && get(adminDocPath(request.auth.uid)).data.email.lower() == request.auth.token.email.lower()
         && get(adminDocPath(request.auth.uid)).data.role in ['owner', 'support'];
     }
 
@@ -60,6 +63,7 @@ service cloud.firestore {
           get(adminDocPath(request.auth.uid)).data.role == 'owner'
           || (
             get(adminDocPath(request.auth.uid)).data.role == 'support'
+            && get(adminDocPath(request.auth.uid)).data.permissions is list
             && permissionKey in get(adminDocPath(request.auth.uid)).data.permissions
           )
         );

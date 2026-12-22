@@ -77,6 +77,8 @@ export function AppConfigurationPage() {
         setUpdatedAt(result.data.updatedAt);
       } else if (result.availability === 'permission_denied') {
         setFeedback({ tone: 'warning', title: 'Read restricted', text: result.message });
+      } else if (result.availability === 'error') {
+        setFeedback({ tone: 'error', title: 'Unable to load configuration', text: result.message });
       }
     } finally {
       setLoading(false);

@@ -1,42 +1,39 @@
 # Testing & Verification Report
 
-_Last updated after P0/P1 pre-deployment hardening._
+_Last updated after line-by-line audit of the supplied production Firestore rules and generation of `PROPOSED_MERGED_firestore.rules`._
 
-## Automated Checks Verified
+## Automated Checks Verified (Local Workspace Only)
 1. **Root TypeScript Validation (`npm run lint` / `tsc --noEmit`)**: **PASSED** (0 errors across the frontend codebase).
-2. **Frontend Production Build (`npm run build` / Vite)**: **PASSED**; outputs SPA bundle to `dist/` including `public/_redirects`. Verified that the Preview Mode UI string (`Inspect console layout`) is tree-shaken out of the production bundle via `import.meta.env.DEV`.
-3. **Security & Validation Suite (`npx tsx tests/security-invariants.test.ts`)**: **19 / 19 PASSED**:
-   - Preserves all 4 existing community notification trigger names (`onCommunityPostCreated`, `onCommunityAnnouncementCreated`, `onCommunityCommentCreated`, `onCommunityLikeCreated`).
-   - Support default permissions exclude all Owner-only keys.
-   - `sanitizeSupportPermissions` strips privilege escalation attempts.
-   - `isValidId` blocks path traversal, whitespace, and oversized IDs.
-   - `isValidEmail`, `validateSupportCaseInput`, `validateSupportAdminInput`, `validateNotificationInput`, and `validateRemoteConfigInput` (including version character allowlist).
-   - `csvEscape` neutralizes spreadsheet formula injection (`=`, `+`, `-`, `@`).
-   - `shortenId` safely truncates long IDs.
-   - `bootstrapOwner.ts` uses `runTransaction`, singleton lock (`systemLocks/owner_bootstrap`), `tx.create()` (zero `.set()` calls), `user.disabled` & `user.emailVerified` checks, `DRY_RUN`/`CONFIRM_BOOTSTRAP` guards, and never assigns `admin: true`.
-   - `functions-admin/src/index.ts` exports all 9 handlers with transactions, `tx.create()`, closed-case terminal-state lock for Support Admins, strict boolean validation, atomic `ref.create()` notification dedup, `ensureUserExists` checks, and never assigns `admin: true`.
-   - `src/lib/adminApi.ts` removes the unsafe direct Firestore `updateDoc` fallback on `supportCases`.
-   - Preview Mode is strictly gated behind `import.meta.env.DEV` in both `AuthContext.tsx` and `LoginView.tsx`.
-   - `DRAFT_firestore.rules` locks direct client writes across `admins`, `adminAuditLogs`, `supportCases`, `appConfiguration`, `notificationHistory`, and `systemLocks`, and validates `assignedToUid`, `updatedBy`, and version strings.
-   - `src/lib/firebase.ts` uses an optional `import.meta.glob` fallback so Cloudflare Pages builds succeed even if `firebase-applet-config.json` is omitted from GitHub.
-   - Frontend `src/` contains zero hardcoded personal emails, zero private key markers, and zero `firebase-admin` imports.
-4. **Cloud Functions Build (`npm --prefix functions-admin install && npm --prefix functions-admin run build`)**: **PASSED** (`tsc` exited 0, compiled to `functions-admin/lib/`).
-   - *Observed non-blocking npm warnings:* transitive `@firebase/util@1.15.4` reported `EBADENGINE` expecting `node >=24.12.0` on Node `v22.24.0`; transitive deprecation notices for `node-domexception@1.0.0` and `uuid@9.0.1`. Verify compatibility under your target Node 22 Cloud Functions runtime or test with Firebase Emulator before deployment.
+2. **Frontend Production Build (`npm run build` / Vite)**: **PASSED**; outputs SPA bundle to `dist/` including `public/_redirects`. Verified that the Preview Mode UI string (`Inspect console layout`), personal emails, `PRIVATE KEY`, and `firebase-admin` are absent from `dist/`. Builds succeed without `firebase-applet-config.json`.
+3. **Security & Validation Suite (`npx tsx tests/security-invariants.test.ts`)**: **33 / 33 PASSED**:
+   - All prior 31 invariants (4 preserved community triggers, 10 Owner permissions sync, least-privilege Support defaults, escalation stripping, validation bounds, CSV formula escaping, `bootstrapOwner.ts` transactional lock/guards, all 9 `functions-admin` handlers, no unsafe `updateDoc` fallback, dev-only Preview Mode, clean `src/`, `DRAFT_firestore.rules`, `docs/MERGE_PATCH_firestore.rules`, `PROPOSED_MERGED_firestore.rules` structure/collisions/braces, `/communityReports` alignment, legacy `admin: true` isolation, policy-matrix simulator).
+   - **Named database & strict email test**: Confirms `docs/firebase.json.example`, `functions-admin/src/index.ts`, and `functions-admin/src/bootstrapOwner.ts` all explicitly target `ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98` (`europe-west2`), and `requireActiveAdmin` fails closed on missing/non-string emails.
+   - **Conservative Android boundaries test**: Confirms `/users` `allow list: if false;`, nested `/likes` & `/comments` untouched, `/communityReports` untouched by `dcAdmin_*`, and `/appConfiguration` closed to unreviewed Android reads.
+4. **Cloud Functions Build (`npm --prefix functions-admin run build`)**: **PASSED** (`tsc` exited 0; all 9 `onCall` exports rebuilt in `functions-admin/lib/index.js`).
+5. **Bootstrap Safety-Guard Smoke Test**: `node functions-admin/lib/bootstrapOwner.js` without `DRY_RUN=true` or `CONFIRM_BOOTSTRAP=YES` exited with code `1` (`BOOTSTRAP_GUARD_OK`) before contacting Firebase.
 
-## Hardening Summary Applied (No Production Changes Made)
-- **`functions-admin/src/bootstrapOwner.ts`**: Transactional singleton lock + `tx.create()` preventing race conditions and overwriting existing Owner or Support records; disabled-account & verified-email checks; explicit `DRY_RUN=true` or `CONFIRM_BOOTSTRAP=YES` safety guard.
-- **`functions-admin/src/index.ts`**: Strict payload-object, string, boolean, ID, email, and version validation across all 9 callables; transactional create/update/delete; non-overwrite Support Admin creation; closed-case lock for Support Admins; preserves existing case assignment unless explicitly updated; atomic `ref.create()` notification deduplication; throttled login & denied-attempt audit logs; rejects invalid roles.
-- **`src/lib/adminApi.ts`**: Removed direct Firestore `updateDoc` fallback; `fetchVerifiedAdminProfile` falls back strictly on `functions/not-found` or `functions/unimplemented` (never masking `internal` errors); rejects unknown roles.
-- **`src/lib/firebase.ts`**: Switched `firebase-applet-config.json` from a hard static import to an optional eager `import.meta.glob` fallback.
-- **`src/context/AuthContext.tsx` & `src/components/auth/LoginView.tsx`**: Restricted Preview Mode strictly to development builds (`import.meta.env.DEV === true`).
-- **`DRAFT_firestore.rules`**: Draft-only updates locking all client writes on the 5 admin collections plus `systemLocks/{lockId}`, validating `assignedToUid`/`updatedBy` with `isValidId` and version fields with `isValidVersion`, and documenting Android read/submission merge decisions.
+## Live Read-Only & Environment Checks Executed
+- `POST https://europe-west2-gen-lang-client-0268692725.cloudfunctions.net/getAdminProfile` → **HTTP 404** (still **not deployed**).
+- `firebase login:list` → **No authorized accounts** (`gcloud` is not installed; no service-account/credential env vars present).
+- **Java / Emulator availability**: `java` is **not installed** and `sudo` is unavailable (`uid=1000(appuser)`), so the live **Firebase Firestore Rules Emulator** could **NOT** be executed inside this container.
 
-## Remaining Work (Requires Your Approval / External Repos)
-1. **Production Rule Merge**: Inspect live `firestore.rules` and merge `DRAFT_firestore.rules` additively while preserving all Android collections and legacy `admin: true` behavior. Decide whether Android clients need `allow get` on `/appConfiguration/global`.
-2. **Existing Cloud Functions Integration**: Mount the 9 compiled handlers from `functions-admin/` alongside the 4 preserved community triggers in `functions/index.js` without overwriting them.
-3. **Notification Delivery Worker**: `sendAdminNotification` atomically queues records as `status: 'queued'`; connect it to your FCM delivery worker before expecting real push delivery.
-4. **End-User Support Submission**: `createSupportCase` is admin-only (`support.manage`); add a separate verified user-facing callable if Android users should submit cases directly.
-5. **Firebase App Check**: Wire `VITE_FIREBASE_APP_CHECK_SITE_KEY` in `src/lib/firebase.ts` and enable `enforceAppCheck: true` on callables once App Check is registered in Firebase Console.
-6. **Owner Bootstrap**: Run `DRY_RUN=true` then `CONFIRM_BOOTSTRAP=YES` locally with Application Default Credentials after deploying the functions and rules (do not execute inside AI Studio).
-7. **GitHub & Cloudflare Pages**: Push the project to GitHub, configure the 8 `VITE_FIREBASE_*` environment variables in Cloudflare Pages, restrict the Web API key HTTP referrers in Google Cloud Console, and add your Pages domain to Firebase Auth Authorized Domains.
-8. **Live End-to-End Verification**: Test real Google sign-in, RBAC, audit logging, support triage, config toggles, and existing Android community triggers against staging/production before full rollout.
+## Tests NOT Yet Run (Require Java / Authenticated Environment)
+- **Firebase Firestore Rules Emulator** against `PROPOSED_MERGED_firestore.rules`: **BLOCKED** here (no Java). Run in Google Cloud Shell or a machine with Java 11+.
+- **Owner Bootstrap Dry-Run & Live Execution**: **BLOCKED** here (no Firebase/GCP auth).
+- **Live End-to-End Sign-In, RBAC, Support Admin Creation, & Android Trigger Regression**: **BLOCKED** here (requires `functions:admin` deploy, merged rules publish, and live `/admins/{uid}` provisioning).
+
+## Bugs Fixed During Final Pre-Deployment Audit (Local Only)
+1. **Named Firestore DB targeting in `docs/firebase.json.example`**: Added `"firestore": [{ "database": "ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98", "rules": "PROPOSED_MERGED_firestore.rules" }]` so rules do not accidentally deploy to `(default)`.
+2. **Fail-closed email check in `functions-admin/src/index.ts`**: Tightened `requireActiveAdmin()` to reject missing/non-string emails on either the auth token or `/admins/{uid}` doc (matching `dcAdmin_hasActiveRecord()`).
+3. **Collection name mismatch (`/reports` → `/communityReports`)**: Fixed in `src/lib/adminApi.ts`, `src/pages/OverviewPage.tsx` (gated to Owner `analytics.view`), `src/pages/AnalyticsPage.tsx`, and `docs/MERGE_PATCH_firestore.rules`.
+4. **Complete proposed merged rules file created**: Saved at `/PROPOSED_MERGED_firestore.rules`.
+
+## Remaining Decisions & Work (Requires Your Approval / External Environment)
+1. **Emulator-Test & Publish `PROPOSED_MERGED_firestore.rules`**: Test in Firebase Emulator (with Java 11+ / Cloud Shell), decide on the 3 documented optional notes (`/communityReports` direct Owner read, `/appConfiguration/global` Android read, `/users` backend callable), then publish with your approval.
+2. **Deploy Separate Admin Functions Codebase**: Configure `firebase.json` with `"codebase": "admin"` (`docs/firebase.json.example`) and run `firebase deploy --only functions:admin --project gen-lang-client-0268692725`.
+3. **Run One-Time Owner Bootstrap**: Run `DRY_RUN=true` first, verify `elishawangana@gmail.com` (`Im5ZVpmfaacsGFYvylg4Y4DuMn63`), then run with `CONFIRM_BOOTSTRAP=YES`.
+4. **Notification Delivery Worker**: Wire an FCM worker to process `notificationHistory` documents written with `status: 'queued'`.
+5. **Firebase App Check**: Register App Check, set `VITE_FIREBASE_APP_CHECK_SITE_KEY`, and enable `enforceAppCheck: true` after rollout stabilizes.
+6. **Live End-to-End Verification**: Verify real Owner Google sign-in, Support Admin creation & least-privilege RBAC, immutable audit logs, and all 4 preserved Android community triggers.
+
+

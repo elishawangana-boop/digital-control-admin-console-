@@ -122,6 +122,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatusMessage('Sign-in popup was closed before completion.');
         return;
       }
+      if (message === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setStatus('error');
+        setStatusMessage(
+          `Domain "${host}" is not authorized for Google sign-in (auth/unauthorized-domain). Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+        return;
+      }
+      if (message === 'auth/popup-blocked') {
+        setStatus('error');
+        setStatusMessage('Sign-in popup was blocked by the browser. Allow popups for this site and try again.');
+        return;
+      }
       setStatus('error');
       setStatusMessage(`Google sign-in error: ${message}`);
     }

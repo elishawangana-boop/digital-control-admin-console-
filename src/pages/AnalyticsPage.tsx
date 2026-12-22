@@ -262,7 +262,7 @@ export function AnalyticsPage() {
         <StatCard
           label="Reports in window"
           value={filteredReportsCount !== null ? filteredReportsCount.toLocaleString() : 'Unavailable'}
-          meta={filteredReportsCount !== null ? 'Loaded from /reports' : 'Awaiting read permission'}
+          meta={filteredReportsCount !== null ? 'Loaded from /communityReports' : 'Awaiting read permission'}
           tone={filteredReportsCount !== null ? 'orange' : 'default'}
         />
         <StatCard

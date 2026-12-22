@@ -291,7 +291,7 @@ export async function fetchUsersDirectory(maxRows = 50): Promise<QueryOutcome<Ma
 }
 
 export async function fetchCommunityReports(maxRows = 25): Promise<QueryOutcome<CommunityReportSummary[]>> {
-  const path = 'reports';
+  const path = 'communityReports';
   try {
     const q = query(collection(db, path), limit(maxRows));
     const snap = await getDocs(q);
@@ -301,7 +301,14 @@ export async function fetchCommunityReports(maxRows = 25): Promise<QueryOutcome<
         id: d.id,
         reason: typeof data.reason === 'string' ? data.reason : undefined,
         status: typeof data.status === 'string' ? data.status : undefined,
-        targetType: typeof data.targetType === 'string' ? data.targetType : typeof data.type === 'string' ? data.type : undefined,
+        targetType:
+          typeof data.targetType === 'string'
+            ? data.targetType
+            : typeof data.type === 'string'
+              ? data.type
+              : typeof data.postId === 'string'
+                ? 'community_post'
+                : undefined,
         createdAt: toIso(data.createdAt),
       };
     });
