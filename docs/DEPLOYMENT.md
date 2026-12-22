@@ -1,20 +1,22 @@
-# Deployment — Cloudflare Pages
+# Deployment Guide — Digital Control Admin Console
 
-## Build Settings
+## Part A — Frontend (Cloudflare Pages)
+
+### Build Settings
 Connect your GitHub repository to Cloudflare Pages and configure:
 - **Framework preset**: Vite
 - **Build command**: `npm run build`
 - **Build output directory**: `dist`
 - **Node.js version**: 20 or 22
 
-## SPA Routing Fallback
+### SPA Routing Fallback
 `public/_redirects` is included in the repository:
 ```text
 /* /index.html 200
 ```
 This ensures refreshing any React Router route (`/users`, `/diagnostics`, `/support`, `/audit-logs`, etc.) serves `index.html`.
 
-## Environment Variables
+### Public Environment Variables
 Add these **public** variables under Cloudflare Pages → Settings → Environment variables (for both Production and Preview):
 - `VITE_FIREBASE_API_KEY`
 - `VITE_FIREBASE_AUTH_DOMAIN`
@@ -27,47 +29,179 @@ Add these **public** variables under Cloudflare Pages → Settings → Environme
 
 **Security rule**: Never place Firebase Admin SDK credentials, private keys, or service-account JSON in any `VITE_*` variable.
 
-## Authorized Domains
-Add your Cloudflare Pages production domain (`*.pages.dev` and any custom domain) to Firebase Console → Authentication → Settings → Authorized domains so Google sign-in popups succeed.
+### Authorized Domains
+Add your Cloudflare Pages production domain (`digital-control-admin-console.pages.dev` and any custom domain) to **Firebase Console → Authentication → Settings → Authorized domains** so Google sign-in popups succeed.
 
-## Backend & Firestore Rules Deployment Checklist (Run in Google Cloud Shell)
-Do **not** deploy `functions/` (`codebase: "default"`) unless you intend to update the existing Android community notification triggers (`onCommunityPostCreated`, `onCommunityAnnouncementCreated`, `onCommunityCommentCreated`, `onCommunityLikeCreated`).
+---
 
-1. **Back up live files**: Copy and save the currently published rules from Firebase Console → Firestore Database (`ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98`) → Rules, plus your live `firebase.json` and `functions/index.js`.
-2. **Review `PROPOSED_MERGED_firestore.rules`**:
-   - Keeps every existing Android collection and legacy `admin: true` helper unchanged.
-   - Adds `dcAdmin_*` helpers and locks all client writes on `/systemLocks`, `/admins`, `/adminAuditLogs`, `/supportCases`, `/appConfiguration`, and `/notificationHistory`.
-   - Keeps conservative defaults: no broad direct `/communityReports` access, no unreviewed Android `/appConfiguration` access, and `/users` `allow list: if false;` preserved.
-3. **Test merged rules in Firebase Emulator** (requires Java 11+) covering unauthenticated, normal user, legacy `admin: true`, Owner, Support Admin, nested `/likes` & `/comments`, and client write denials on all 6 admin collections.
-4. **Configure `firebase.json` with BOTH named Firestore DB & isolated Functions codebase** (see `docs/firebase.json.example`):
-   - `"firestore": [{ "database": "ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98", "rules": "PROPOSED_MERGED_firestore.rules" }]`
-   - `"functions"`: keep existing `"codebase": "default"` untouched and add `"codebase": "admin"` (`source: "functions-admin"`, `runtime: "nodejs22"`).
-5. **Deploy only Admin Functions**:
+## Part B — Admin Cloud Functions CI/CD (GitHub Actions + Workload Identity Federation)
+
+The repository includes:
+- Root `firebase.json` targeting the named Firestore database (`ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98`) and **only** the isolated `functions-admin` codebase (`"codebase": "admin"`, `"runtime": "nodejs22"`). It intentionally does **not** define or touch the original Android `functions/` (`default`) codebase.
+- `.github/workflows/deploy-admin.yml`, a **manual-only** (`workflow_dispatch`) workflow that installs dependencies with `npm ci`, compiles `functions-admin/lib/index.js`, verifies all 9 callable exports, authenticates via **Google Workload Identity Federation** (no stored JSON keys), and deploys **only** `functions:admin` to project `gen-lang-client-0268692725` (`europe-west2`).
+- This workflow never deploys default/community functions, never publishes Firestore rules, and never runs the Owner bootstrap script.
+
+### 1. Required Google Cloud APIs
+Enable these APIs in project `gen-lang-client-0268692725` (Google Cloud Console or Cloud Shell):
+```bash
+gcloud services enable \
+  iam.googleapis.com \
+  iamcredentials.googleapis.com \
+  sts.googleapis.com \
+  cloudfunctions.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com \
+  run.googleapis.com \
+  eventarc.googleapis.com \
+  firebase.googleapis.com \
+  --project=gen-lang-client-0268692725
+```
+
+### 2. Workload Identity Federation Setup
+Run once in Google Cloud Shell (replace `<GITHUB_ORG>` and `<GITHUB_REPO>` with your exact repository owner and name, e.g. `elishawangana-boop` and `digital-control-admin-console-`):
+```bash
+PROJECT_ID="gen-lang-client-0268692725"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+POOL_ID="github-actions-pool"
+PROVIDER_ID="github-provider"
+SA_NAME="dc-admin-deployer"
+SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+REPO="<GITHUB_ORG>/<GITHUB_REPO>"
+
+# Create a dedicated deployer service account (no JSON keys created)
+gcloud iam service-accounts create "$SA_NAME" \
+  --project="$PROJECT_ID" \
+  --display-name="Digital Control Admin Functions Deployer"
+
+# Create Workload Identity Pool and OIDC Provider for GitHub Actions
+gcloud iam workload-identity-pools create "$POOL_ID" \
+  --project="$PROJECT_ID" \
+  --location="global" \
+  --display-name="GitHub Actions Pool"
+
+gcloud iam workload-identity-pools providers create-oidc "$PROVIDER_ID" \
+  --project="$PROJECT_ID" \
+  --location="global" \
+  --workload-identity-pool="$POOL_ID" \
+  --display-name="GitHub OIDC Provider" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.actor=assertion.actor,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository == '${REPO}'" \
+  --issuer-uri="https://token.actions.githubusercontent.com"
+
+# Allow ONLY this GitHub repository (main branch) to impersonate the service account
+gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
+  --project="$PROJECT_ID" \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL_ID}/attribute.repository/${REPO}"
+
+# Print the exact values to copy into GitHub repository variables
+echo "GCP_WORKLOAD_IDENTITY_PROVIDER=projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL_ID}/providers/${PROVIDER_ID}"
+echo "GCP_DEPLOY_SERVICE_ACCOUNT=${SA_EMAIL}"
+```
+*(Optional hardening: restrict `--attribute-condition` further to `assertion.repository == '${REPO}' && assertion.ref == 'refs/heads/main'` so only runs from `main` can authenticate.)*
+
+### 3. Required Service Account Permissions (Least Privilege)
+Grant the following IAM roles to `dc-admin-deployer@gen-lang-client-0268692725.iam.gserviceaccount.com` for deploying Cloud Functions v2 (do **not** grant `roles/owner` or `roles/editor`):
+```bash
+PROJECT_ID="gen-lang-client-0268692725"
+SA_EMAIL="dc-admin-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
+
+for ROLE in \
+  roles/cloudfunctions.developer \
+  roles/cloudbuild.builds.editor \
+  roles/artifactregistry.writer \
+  roles/run.admin \
+  roles/iam.serviceAccountUser \
+  roles/serviceusage.serviceUsageConsumer \
+  roles/firebase.viewer; do
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:${SA_EMAIL}" \
+    --role="$ROLE"
+done
+```
+*(If Cloud Functions v2 deployment reports a missing runtime service account permission, scope `roles/iam.serviceAccountUser` specifically to the default compute/App Engine runtime service account instead of project-wide.)*
+
+### 4. GitHub Repository Configuration
+1. Open your GitHub repository → **Settings → Actions → General**.
+2. Set **Workflow permissions** to **Read repository contents and packages permissions** (the workflow elevates only `id-token: write` for OIDC).
+3. *(Recommended)* Create a **GitHub Environment** or enable branch protection on `main` so only authorized maintainers can trigger `workflow_dispatch`.
+
+### 5. Required GitHub Variables (No Secrets Required)
+Under **Settings → Secrets and variables → Actions → Variables** (non-secret identifiers for Workload Identity Federation — **never** upload a service-account JSON key):
+| Variable Name | Value |
+|---|---|
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider` |
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | `dc-admin-deployer@gen-lang-client-0268692725.iam.gserviceaccount.com` |
+
+No GitHub **secrets** (API keys, passwords, private keys, or tokens) are required by this workflow.
+
+### 6. Run the Manual GitHub Actions Deployment
+1. Push `firebase.json` and `.github/workflows/deploy-admin.yml` (along with `functions-admin/`) to your GitHub repository's `main` branch.
+2. Go to **GitHub → Actions → Deploy Admin Cloud Functions**.
+3. Click **Run workflow** → choose branch `main` → click **Run workflow**.
+4. The workflow fails safely if either WIF variable is missing, `npm ci` fails, TypeScript compilation fails, any of the 9 callable exports is missing, OIDC auth fails, or `getAdminProfile` still returns HTTP `404`.
+
+*(Note: This workflow uses `firebase deploy --only functions:admin` without `--force`, so it will never silently delete functions.)*
+
+### 7. Verify Deployed Admin Functions
+After the workflow completes:
+1. Check the unauthenticated endpoint probe (must **not** return HTTP `404`; expect `401`/`403` JSON error without an auth token):
    ```bash
-   firebase deploy --only functions:admin --project gen-lang-client-0268692725
+   curl -i -X POST -H "Content-Type: application/json" -d '{"data":{}}' \
+     https://europe-west2-gen-lang-client-0268692725.cloudfunctions.net/getAdminProfile
    ```
-6. **Confirm existing Android triggers remain active** (`onCommunityPostCreated`, `onCommunityAnnouncementCreated`, `onCommunityCommentCreated`, `onCommunityLikeCreated`) and verify `getAdminProfile` no longer returns HTTP `404`.
-7. **Publish merged Firestore rules to the NAMED database** (verify `firebase.json` contains `"database": "ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98"` so rules do NOT deploy to `(default)`):
+2. In **Firebase Console → Functions**, confirm all **9** `admin` functions exist in `europe-west2` on Node.js 22:
+   `getAdminProfile`, `createSupportAdministrator`, `updateAdministratorPermissions`, `deactivateAdministrator`, `revokeAdministratorAccess`, `createSupportCase`, `updateSupportCase`, `updateRemoteConfiguration`, `sendAdminNotification`.
+3. Confirm the **4 existing community notification triggers** remain active and untouched:
+   `onCommunityPostCreated`, `onCommunityAnnouncementCreated`, `onCommunityCommentCreated`, `onCommunityLikeCreated`.
+
+---
+
+## Part C — Firestore Rules Testing & Separate Manual Publish
+
+Firestore rules are intentionally **excluded** from the GitHub Actions workflow.
+
+1. **Back up live rules first**: Copy the currently published rules from **Firebase Console → Firestore Database → `ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98` → Rules**.
+2. **Test `PROPOSED_MERGED_firestore.rules` locally or in Google Cloud Shell** (requires Java 11+):
+   ```bash
+   firebase emulators:start --only firestore --project gen-lang-client-0268692725
+   ```
+   Verify:
+   - Unauthenticated, unverified, regular user, legacy `admin: true`, Support Admin, and Owner access matrices across all 6 admin collections (`/systemLocks`, `/admins`, `/adminAuditLogs`, `/supportCases`, `/appConfiguration`, `/notificationHistory`).
+   - All client writes (`create`, `update`, `delete`) are denied on every admin collection, and all reads/writes are denied on `/systemLocks`.
+   - Existing Android collections (`/users`, `/communityNicknames`, `/libraryArticles`, `/communityPosts`, `/likes`, `/comments`, `/communityReports`, `/communityNotifications`) preserve their exact production behavior.
+3. **Publish ONLY after Emulator tests pass** (verify `firebase.json` specifies `"database": "ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98"`):
    ```bash
    firebase deploy --only firestore:rules --project gen-lang-client-0268692725
    ```
-8. **Run Owner bootstrap dry-run**:
-   ```bash
-   GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
-   FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
-   OWNER_EMAIL="elishawangana@gmail.com" \
-   OWNER_UID="Im5ZVpmfaacsGFYvylg4Y4DuMn63" \
-   DRY_RUN=true \
-   node functions-admin/lib/bootstrapOwner.js
-   ```
-9. **Run one-time Owner bootstrap** (only after dry-run matches your verified Auth record):
-   ```bash
-   GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
-   FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
-   OWNER_EMAIL="elishawangana@gmail.com" \
-   OWNER_UID="Im5ZVpmfaacsGFYvylg4Y4DuMn63" \
-   CONFIRM_BOOTSTRAP=YES \
-   node functions-admin/lib/bootstrapOwner.js
-   ```
-10. **Verify live production**: Call `getAdminProfile` as the authenticated Owner, sign in at `https://digital-control-admin-console.pages.dev/`, confirm Owner privileges load cleanly, test Support Admin creation & least-privilege RBAC, verify audit logs append, and verify Android community flows remain intact.
 
+---
+
+## Part D — Safe One-Time Owner Bootstrap (Never Run in CI/CD)
+
+Run strictly from your authenticated **Google Cloud Shell** (with Application Default Credentials) **after** `functions:admin` and `PROPOSED_MERGED_firestore.rules` are live:
+
+1. **Dry-run first** (no writes; validates project, Auth account, UID, email, `emailVerified`, enabled status, singleton lock, and non-overwrite checks):
+   ```bash
+   npm --prefix functions-admin ci && npm --prefix functions-admin run build
+   GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
+   FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
+   OWNER_EMAIL="<your-verified-owner-email>" \
+   OWNER_UID="<your-firebase-auth-uid>" \
+   DRY_RUN=true \
+   npm --prefix functions-admin run bootstrap:owner:dry-run
+   ```
+2. **Execute exactly once** (only after dry-run passes and matches your intended account):
+   ```bash
+   GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
+   FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
+   OWNER_EMAIL="<your-verified-owner-email>" \
+   OWNER_UID="<your-firebase-auth-uid>" \
+   CONFIRM_BOOTSTRAP=YES \
+   npm --prefix functions-admin run bootstrap:owner
+   ```
+3. **Verify live sign-in**:
+   - Confirm `/admins/<uid>`, `/systemLocks/owner_bootstrap`, and `/adminAuditLogs/bootstrap_<uid>` exist in database `ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98`.
+   - Confirm the Owner account did **not** receive the legacy `admin: true` custom claim.
+   - Sign in at `https://digital-control-admin-console.pages.dev/` and verify `getAdminProfile` grants all 10 Owner permissions.
+   - Test creating a Support Administrator and confirming least-privilege restrictions and audit log entries.

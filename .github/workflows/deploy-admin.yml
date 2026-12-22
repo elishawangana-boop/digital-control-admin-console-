@@ -1,0 +1,131 @@
+name: Deploy Admin Cloud Functions
+
+# Manual dispatch ONLY — never deploys automatically on push/PR.
+# Scope: deploys ONLY the isolated `functions:admin` codebase (`functions-admin/`)
+# to project `gen-lang-client-0268692725`.
+# Does NOT deploy default/community functions, publish Firestore rules, or run Owner bootstrap.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-admin-functions
+  cancel-in-progress: false
+
+env:
+  FIREBASE_PROJECT_ID: gen-lang-client-0268692725
+  FUNCTIONS_DIR: functions-admin
+  FUNCTIONS_REGION: europe-west2
+
+jobs:
+  deploy-admin-functions:
+    name: Build & Deploy functions:admin (europe-west2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Workload Identity Federation configuration
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$WIF_PROVIDER" ] || [ -z "$DEPLOY_SA" ]; then
+            echo "::error::Missing required GitHub repository variables: GCP_WORKLOAD_IDENTITY_PROVIDER and/or GCP_DEPLOY_SERVICE_ACCOUNT. Configure Workload Identity Federation first (see docs/DEPLOYMENT.md)."
+            exit 1
+          fi
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: functions-admin/package-lock.json
+
+      - name: Install Admin Functions dependencies (npm ci)
+        working-directory: ${{ env.FUNCTIONS_DIR }}
+        run: npm ci --no-audit --no-fund
+
+      - name: Compile Admin Functions TypeScript
+        working-directory: ${{ env.FUNCTIONS_DIR }}
+        run: |
+          npm run build
+          test -f lib/index.js || { echo "::error::Expected compiled entry point lib/index.js was not generated."; exit 1; }
+
+      - name: Verify compiled exports (all 9 callables preserved)
+        working-directory: ${{ env.FUNCTIONS_DIR }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const out = fs.readFileSync("lib/index.js", "utf8");
+            const required = [
+              "getAdminProfile",
+              "createSupportAdministrator",
+              "updateAdministratorPermissions",
+              "deactivateAdministrator",
+              "revokeAdministratorAccess",
+              "createSupportCase",
+              "updateSupportCase",
+              "updateRemoteConfiguration",
+              "sendAdminNotification",
+            ];
+            for (const name of required) {
+              if (!out.includes(`exports.${name} =`)) {
+                console.error(`Missing required export: ${name}`);
+                process.exit(1);
+              }
+            }
+            console.log(`Verified all ${required.length} compiled Admin Function exports in lib/index.js.`);
+          '
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@15 --no-audit --no-fund
+
+      - name: Confirm firebase.json isolates admin codebase only
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("firebase.json", "utf8"));
+            if (!Array.isArray(cfg.functions)) {
+              console.error("firebase.json functions must be an array.");
+              process.exit(1);
+            }
+            const admin = cfg.functions.find((f) => f.codebase === "admin");
+            if (!admin || admin.source !== "functions-admin" || admin.runtime !== "nodejs22") {
+              console.error("firebase.json must define codebase \"admin\" with source \"functions-admin\" and runtime \"nodejs22\".");
+              process.exit(1);
+            }
+            console.log("Verified firebase.json admin codebase configuration.");
+          '
+
+      - name: Deploy ONLY functions:admin to gen-lang-client-0268692725
+        run: |
+          firebase deploy \
+            --only functions:admin \
+            --project "${FIREBASE_PROJECT_ID}" \
+            --non-interactive
+
+      - name: Verify getAdminProfile endpoint is reachable (not HTTP 404)
+        run: |
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST -H "Content-Type: application/json" -d '{"data":{}}' \
+            "https://${FUNCTIONS_REGION}-${FIREBASE_PROJECT_ID}.cloudfunctions.net/getAdminProfile")
+          echo "Unauthenticated getAdminProfile probe HTTP status: ${HTTP_CODE}"
+          if [ "$HTTP_CODE" = "404" ] || [ "$HTTP_CODE" = "000" ]; then
+            echo "::error::getAdminProfile returned HTTP ${HTTP_CODE} after deploy."
+            exit 1
+          fi

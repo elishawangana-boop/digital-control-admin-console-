@@ -1,0 +1,26 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98",
+      "rules": "PROPOSED_MERGED_firestore.rules"
+    }
+  ],
+  "functions": [
+    {
+      "source": "functions-admin",
+      "codebase": "admin",
+      "runtime": "nodejs22",
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" run build"
+      ],
+      "ignore": [
+        "node_modules",
+        ".git",
+        "src",
+        "tsconfig.json",
+        "firebase-debug.log",
+        "firebase-debug.*.log"
+      ]
+    }
+  ]
+}
