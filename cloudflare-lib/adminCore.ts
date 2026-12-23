@@ -275,7 +275,11 @@ export async function requireActiveAdmin(
   const uid = ctx.token.uid;
   const snap = await ctx.db.get('admins', uid);
   if (!snap.exists || !snap.data) {
-    throw new ApiError('permission-denied', 'No administrator record found for this account.');
+    const detail = snap.statusMessage ? ` (${snap.statusMessage})` : '';
+    throw new ApiError(
+      'permission-denied',
+      `No administrator record found at /admins/${uid} in database ${DATABASE_ID}.${detail}`
+    );
   }
 
   const data = snap.data;

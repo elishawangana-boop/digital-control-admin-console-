@@ -21,6 +21,7 @@ export interface FirestoreDocSnapshot {
   exists: boolean;
   id: string;
   data: Record<string, unknown> | null;
+  statusMessage?: string;
 }
 
 interface FieldTransform {
@@ -187,11 +188,19 @@ export class FirestoreRestClient {
     const qs = transactionId ? `?transaction=${encodeURIComponent(transactionId)}` : '';
     const res = await fetch(`${this.baseUrl}/${collection}/${docId}${qs}`, {
       method: 'GET',
-      headers: this.headers(),
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+      },
     });
 
     if (res.status === 404) {
-      return { exists: false, id: docId, data: null };
+      const err = parseFirestoreErrorMessage(await res.text());
+      return {
+        exists: false,
+        id: docId,
+        data: null,
+        statusMessage: err.message,
+      };
     }
     if (!res.ok) {
       const err = parseFirestoreErrorMessage(await res.text());
