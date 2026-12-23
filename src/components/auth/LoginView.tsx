@@ -160,6 +160,14 @@ export function LoginView() {
                 />
               )}
 
+              {status === 'unauthorized' && !firebaseUser && statusMessage && (
+                <NoticeBanner
+                  tone="warning"
+                  title="Verification failed"
+                  message={statusMessage}
+                />
+              )}
+
               {status === 'signed_out' && statusMessage && (
                 <NoticeBanner tone="info" title="Notice" message={statusMessage} />
               )}

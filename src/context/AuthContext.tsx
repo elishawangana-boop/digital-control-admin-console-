@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -41,13 +42,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const verifyingUidRef = useRef<string | null>(null);
 
   const verifyUser = useCallback(async (user: User) => {
+    if (verifyingUidRef.current === user.uid) return;
+    verifyingUidRef.current = user.uid;
     setIsPreviewMode(false);
     setStatus('verifying');
     setStatusMessage('Verifying administrator identity with backend registry…');
 
     if (!user.emailVerified) {
+      verifyingUidRef.current = null;
       setAdminProfile(null);
       setStatus('unauthorized');
       setStatusMessage('Your Google account email must be verified before accessing Digital Control Admin.');
@@ -75,6 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAdminProfile(null);
       setStatus('error');
       setStatusMessage(error instanceof Error ? error.message : 'Verification request failed.');
+    } finally {
+      verifyingUidRef.current = null;
     }
   }, []);
 
@@ -109,7 +116,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatusMessage(null);
     setIsPreviewMode(false);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred?.user) {
+        setFirebaseUser(cred.user);
+        await verifyUser(cred.user);
+      }
     } catch (error) {
       const message =
         typeof error === 'object' && error !== null && 'code' in error
@@ -120,6 +131,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (message === 'auth/popup-closed-by-user') {
         setStatus('signed_out');
         setStatusMessage('Sign-in popup was closed before completion.');
+        return;
+      }
+      if (message === 'auth/cancelled-popup-request') {
+        setStatus('signed_out');
+        setStatusMessage('Another sign-in popup was already open. Please tap Continue with Google once.');
         return;
       }
       if (message === 'auth/unauthorized-domain') {
@@ -138,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus('error');
       setStatusMessage(`Google sign-in error: ${message}`);
     }
-  }, []);
+  }, [verifyUser]);
 
   const signOut = useCallback(async () => {
     setIsPreviewMode(false);

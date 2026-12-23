@@ -44,7 +44,8 @@ export function randomUuid(): string {
 }
 
 export async function importServiceAccountPrivateKey(rawPem: string): Promise<CryptoKey> {
-  const normalized = rawPem.replace(/\\n/g, '\n').trim();
+  const unquoted = rawPem.trim().replace(/^["']+|["']+$/g, '');
+  const normalized = unquoted.replace(/\\n/g, '\n').trim();
   const stripped = normalized
     .replace(/-----BEGIN PRIVATE KEY-----/g, '')
     .replace(/-----END PRIVATE KEY-----/g, '')
