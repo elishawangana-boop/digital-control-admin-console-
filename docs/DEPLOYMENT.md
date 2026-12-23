@@ -34,7 +34,53 @@ Add your Cloudflare Pages production domain (`digital-control-admin-console.page
 
 ---
 
-## Part B — Admin Cloud Functions CI/CD (GitHub Actions + Workload Identity Federation)
+## Part B (Free, Recommended) — Cloudflare Pages Functions Backend ($0, No Card)
+
+The repository now includes all **9** admin backend endpoints directly under `functions/api/*` (powered by shared Web Crypto helpers in `cloudflare-lib/`). They deploy automatically alongside the frontend on Cloudflare Pages with **$0 cost and no Firebase Blaze upgrade**.
+
+- `public/_routes.json` routes **only** `/api/*` through Functions so static pages stay free.
+- `functions-admin/` is kept untouched as a backup if you ever move to Firebase Blaze later.
+- Your 4 existing Android community triggers are never touched.
+
+### 1. Create One Dedicated Service Account in Google Cloud Shell
+Run once in Google Cloud Shell (free on Spark — no credit card required):
+```bash
+PROJECT_ID="gen-lang-client-0268692725"
+SA_NAME="dc-admin-cf-backend"
+SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+
+gcloud iam service-accounts create "$SA_NAME" \
+  --project="$PROJECT_ID" \
+  --display-name="Digital Control Cloudflare Admin Backend"
+
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/datastore.user"
+
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/firebaseauth.admin"
+
+gcloud iam service-accounts keys create /tmp/dc-cf-key.json \
+  --iam-account="$SA_EMAIL"
+```
+Print the two values you need to copy, then delete the temporary file:
+```bash
+node -e "const k = require('/tmp/dc-cf-key.json'); console.log('GCP_SERVICE_ACCOUNT_EMAIL=' + k.client_email); console.log('GCP_SERVICE_ACCOUNT_PRIVATE_KEY=' + JSON.stringify(k.private_key));"
+rm -f /tmp/dc-cf-key.json
+```
+*(Never commit this key to GitHub or put it in any `VITE_*` variable.)*
+
+### 2. Add Encrypted Secrets in Cloudflare Pages
+In **Cloudflare Dashboard → Workers & Pages → `digital-control-admin-console` → Settings → Environment variables** (Production):
+1. Add **`GCP_SERVICE_ACCOUNT_EMAIL`** (Secret/Encrypted) → paste the `client_email` value.
+2. Add **`GCP_SERVICE_ACCOUNT_PRIVATE_KEY`** (Secret/Encrypted) → paste the `private_key` value (either with `\n` escapes or multi-line PEM — both work).
+3. *(Optional)* If you attach a custom domain, add **`ALLOWED_ORIGINS`** = `https://your-custom-domain.com`. Same-origin requests from `digital-control-admin-console.pages.dev` are always allowed automatically.
+4. Push to GitHub (or click **Retry deployment** in Cloudflare Pages) so the new Functions and secrets are active.
+
+---
+
+## Part B2 (Optional Alternative) — Admin Cloud Functions CI/CD (Firebase Blaze)
 
 The repository includes:
 - Root `firebase.json` targeting the named Firestore database (`ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98`) and **only** the isolated `functions-admin` codebase (`"codebase": "admin"`, `"runtime": "nodejs22"`). It intentionally does **not** define or touch the original Android `functions/` (`default`) codebase.

@@ -10,8 +10,7 @@ import {
   Timestamp,
   type DocumentData,
 } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
-import { db, functions } from '@/src/lib/firebase';
+import { auth, db } from '@/src/lib/firebase';
 import type {
   AdminProfile,
   AppConfiguration,
@@ -24,6 +23,82 @@ import type {
   SupportPriority,
   SupportStatus,
 } from '@/src/types/admin';
+
+class BackendCallError extends Error {
+  public readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'BackendCallError';
+    this.code = code;
+  }
+}
+
+const ADMIN_API_BASE_URL = (import.meta.env.VITE_ADMIN_API_BASE_URL || '/api').replace(/\/+$/, '');
+
+async function callAdminEndpoint<TResponse = Record<string, unknown>>(
+  endpointName: string,
+  payload: Record<string, unknown> = {}
+): Promise<TResponse> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new BackendCallError('functions/unauthenticated', 'Please sign in first.');
+  }
+
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch(`${ADMIN_API_BASE_URL}/${endpointName}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    if (res.status === 404 || res.ok) {
+      throw new BackendCallError(
+        'functions/not-found',
+        `Admin API endpoint "/api/${endpointName}" is not deployed in this environment.`
+      );
+    }
+    throw new BackendCallError(
+      'functions/internal',
+      `Admin API returned an unexpected response (HTTP ${res.status}).`
+    );
+  }
+
+  const body = (await res.json()) as {
+    data?: TResponse;
+    error?: { code?: string; message?: string };
+  };
+
+  if (!res.ok) {
+    const rawCode = typeof body.error?.code === 'string' ? body.error.code : '';
+    const mappedCode = rawCode
+      ? rawCode.startsWith('functions/')
+        ? rawCode
+        : `functions/${rawCode}`
+      : res.status === 401
+        ? 'functions/unauthenticated'
+        : res.status === 403
+          ? 'functions/permission-denied'
+          : res.status === 404
+            ? 'functions/not-found'
+            : res.status === 409
+              ? 'functions/already-exists'
+              : res.status === 412
+                ? 'functions/failed-precondition'
+                : 'functions/internal';
+    throw new BackendCallError(
+      mappedCode,
+      body.error?.message || `Admin API request failed (HTTP ${res.status}).`
+    );
+  }
+
+  return (body.data ?? ({} as TResponse)) as TResponse;
+}
 
 export type DataAvailability =
   | 'live'
@@ -72,7 +147,7 @@ function classifyError(error: unknown): { availability: DataAvailability; messag
   if (code.includes('not-found') || code.includes('unimplemented')) {
     return {
       availability: 'backend_missing',
-      message: 'Required Cloud Function or collection is not yet deployed on europe-west2.',
+      message: 'Required backend endpoint or collection is not yet deployed.',
     };
   }
   if (raw.toLowerCase().includes('quota exceeded')) {
@@ -141,16 +216,15 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
   reason: 'found' | 'not_registered' | 'permission_denied' | 'error';
   message: string;
 }> {
-  // 1. Attempt server-verified callable Cloud Function (`getAdminProfile`)
+  // 1. Attempt server-verified backend API (`/api/getAdminProfile`)
   try {
-    const fn = httpsCallable<Record<string, never>, Partial<AdminProfile>>(functions, 'getAdminProfile');
-    const result = await fn({});
-    const mapped = result.data ? mapAdminDoc(uid, result.data, 'callable_function') : null;
+    const data = await callAdminEndpoint<Partial<AdminProfile>>('getAdminProfile', {});
+    const mapped = data ? mapAdminDoc(uid, data, 'callable_function') : null;
     if (mapped) {
       return {
         profile: mapped,
         reason: 'found',
-        message: 'Verified by europe-west2 backend function.',
+        message: 'Verified by Admin Console backend API.',
       };
     }
     return {
@@ -171,7 +245,7 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
       const classified = classifyError(callableError);
       const hint =
         code === 'functions/internal'
-          ? ' Ensure the getAdminProfile Cloud Function is deployed on europe-west2.'
+          ? ' Ensure Cloudflare backend secrets are configured in Cloudflare Pages.'
           : '';
       return {
         profile: null,
@@ -382,10 +456,9 @@ export async function updateSupportCaseRecord(
     assignedToName?: string;
   }
 ): Promise<void> {
-  // Strictly route support case mutations through the audited backend callable.
+  // Strictly route support case mutations through the audited backend API.
   // Never fall back to direct client Firestore writes (preserves audit logging and RBAC invariants).
-  const fn = httpsCallable(functions, 'updateSupportCase');
-  await fn({ caseId, ...payload });
+  await callAdminEndpoint('updateSupportCase', { caseId, ...payload });
 }
 
 export async function fetchAdministrators(): Promise<QueryOutcome<AdminProfile[]>> {
@@ -536,37 +609,33 @@ export async function fetchAppConfiguration(): Promise<QueryOutcome<AppConfigura
 }
 
 /**
- * Trusted backend callable wrappers — these execute strictly server-side
- * on Firebase Cloud Functions v2 (europe-west2) once deployed.
+ * Trusted backend API wrappers — these execute strictly server-side
+ * on Cloudflare Pages Functions (`/api/*`) with Firebase ID token verification.
  */
 export async function invokeCreateSupportAdmin(input: {
   email: string;
   displayName: string;
   permissions: PermissionKey[];
 }): Promise<void> {
-  const fn = httpsCallable(functions, 'createSupportAdministrator');
-  await fn(input);
+  await callAdminEndpoint('createSupportAdministrator', input);
 }
 
 export async function invokeUpdateAdminPermissions(input: {
   targetUid: string;
   permissions: PermissionKey[];
 }): Promise<void> {
-  const fn = httpsCallable(functions, 'updateAdministratorPermissions');
-  await fn(input);
+  await callAdminEndpoint('updateAdministratorPermissions', input);
 }
 
 export async function invokeDeactivateAdmin(input: {
   targetUid: string;
   active: boolean;
 }): Promise<void> {
-  const fn = httpsCallable(functions, 'deactivateAdministrator');
-  await fn(input);
+  await callAdminEndpoint('deactivateAdministrator', input);
 }
 
 export async function invokeRevokeAdmin(input: { targetUid: string }): Promise<void> {
-  const fn = httpsCallable(functions, 'revokeAdministratorAccess');
-  await fn(input);
+  await callAdminEndpoint('revokeAdministratorAccess', input);
 }
 
 export async function invokeSendAdminNotification(input: {
@@ -575,8 +644,7 @@ export async function invokeSendAdminNotification(input: {
   audience: 'all_users' | 'active_users' | 'specific_user';
   targetUserId?: string;
 }): Promise<void> {
-  const fn = httpsCallable(functions, 'sendAdminNotification');
-  await fn(input);
+  await callAdminEndpoint('sendAdminNotification', input);
 }
 
 export async function invokeCreateSupportCase(input: {
@@ -586,14 +654,11 @@ export async function invokeCreateSupportCase(input: {
   description: string;
   priority: SupportPriority;
 }): Promise<{ caseId?: string }> {
-  const fn = httpsCallable<typeof input, { caseId?: string }>(functions, 'createSupportCase');
-  const res = await fn(input);
-  return res.data ?? {};
+  return callAdminEndpoint<{ caseId?: string }>('createSupportCase', input);
 }
 
 export async function invokeUpdateRemoteConfiguration(
   input: Omit<AppConfiguration, 'key' | 'updatedAt' | 'updatedBy'>
 ): Promise<void> {
-  const fn = httpsCallable(functions, 'updateRemoteConfiguration');
-  await fn({ key: 'global', ...input });
+  await callAdminEndpoint('updateRemoteConfiguration', { key: 'global', ...input });
 }

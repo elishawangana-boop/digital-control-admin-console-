@@ -286,8 +286,9 @@ test('functions-admin/src/index.ts enforces transactions, closed-case lock, stri
 // 15. adminApi removes unsafe direct Firestore updateDoc fallback and checks UID match
 test('adminApi.ts removes direct Firestore updateDoc fallback on supportCases', () => {
   const src = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
-  assert.equal(/updateDoc\(/.test(src), false, 'adminApi must not bypass Cloud Functions with updateDoc');
-  assert.match(src, /httpsCallable\(functions, 'updateSupportCase'\)/);
+  assert.equal(/updateDoc\(/.test(src), false, 'adminApi must not bypass backend with updateDoc');
+  assert.match(src, /callAdminEndpoint\('updateSupportCase'/);
+  assert.match(src, /Authorization: `Bearer \$\{idToken\}`/);
   assert.match(src, /typeof data\.uid === 'string' && data\.uid !== id/);
   assert.match(src, /mapped\.uid !== uid/);
 });
@@ -721,6 +722,72 @@ test('root firebase.json and deploy-admin.yml isolate functions:admin with manua
   assert.match(wf, /google-github-actions\/auth@v2/);
   assert.match(wf, /--only functions:admin/);
   assert.equal(/functions:default|firestore:rules|bootstrapOwner|token_format:\s*access_token/.test(wf), false);
+});
+
+test('Cloudflare Pages Functions backend mirrors all 9 endpoints and preserves every security invariant', () => {
+  const endpoints = [
+    'getAdminProfile',
+    'createSupportAdministrator',
+    'updateAdministratorPermissions',
+    'deactivateAdministrator',
+    'revokeAdministratorAccess',
+    'createSupportCase',
+    'updateSupportCase',
+    'updateRemoteConfiguration',
+    'sendAdminNotification',
+  ];
+
+  for (const name of endpoints) {
+    const filePath = path.resolve(`functions/api/${name}.ts`);
+    assert.ok(fs.existsSync(filePath), `Missing Cloudflare endpoint: functions/api/${name}.ts`);
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.match(content, /createAdminHandler\(/);
+    assert.match(content, /export const onRequestOptions = endpoint\.onRequestOptions;/);
+    assert.match(content, /export const onRequestPost = endpoint\.onRequestPost;/);
+    assert.equal(/setCustomUserClaims|customAttributes/.test(content), false, `${name} must never grant legacy admin: true`);
+    assert.equal(/PRIVATE KEY|@gmail\.com/i.test(content), false, `${name} must not hardcode secrets or personal email`);
+  }
+
+  const core = fs.readFileSync(path.resolve('cloudflare-lib/adminCore.ts'), 'utf8');
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+  const gauth = fs.readFileSync(path.resolve('cloudflare-lib/googleAuth.ts'), 'utf8');
+  const fsRest = fs.readFileSync(path.resolve('cloudflare-lib/firestoreRest.ts'), 'utf8');
+  const routes = JSON.parse(fs.readFileSync(path.resolve('public/_routes.json'), 'utf8')) as {
+    include: string[];
+  };
+
+  assert.ok(types.includes("export const PROJECT_ID = 'gen-lang-client-0268692725';"));
+  assert.ok(types.includes("export const DATABASE_ID = 'ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98';"));
+  assert.match(core, /assertTargetConfig/);
+  assert.equal(/Access-Control-Allow-Origin['"]?\s*[:=]\s*['"]\*/.test(core), false, 'Must never use wildcard CORS');
+  assert.match(core, /if \(!ctx\.token\.emailVerified\)/);
+  assert.match(core, /data\.uid !== uid/);
+  assert.match(core, /MAX_JSON_BODY_BYTES/);
+  assert.match(gauth, /securetoken@system\.gserviceaccount\.com/);
+  assert.match(gauth, /RSASSA-PKCS1-v1_5/);
+  assert.match(gauth, /payload\.aud !== expectedProjectId/);
+  assert.match(gauth, /payload\.iss !== expectedIssuer/);
+  assert.match(fsRest, /currentDocument:\s*\{\s*exists:\s*false\s*\}/);
+  assert.match(fsRest, /:beginTransaction/);
+  assert.match(fsRest, /:commit/);
+  assert.match(fsRest, /:rollback/);
+  assert.deepEqual(routes.include, ['/api/*']);
+
+  const createSupport = fs.readFileSync(path.resolve('functions/api/createSupportAdministrator.ts'), 'utf8');
+  assert.match(createSupport, /tx\.create\('admins'/);
+  assert.match(createSupport, /targetUser\.disabled/);
+  assert.match(createSupport, /targetUser\.emailVerified/);
+
+  const updateCase = fs.readFileSync(path.resolve('functions/api/updateSupportCase.ts'), 'utf8');
+  assert.match(updateCase, /previousStatus === 'closed' && actor\.role !== 'owner'/);
+
+  const updateConfig = fs.readFileSync(path.resolve('functions/api/updateRemoteConfiguration.ts'), 'utf8');
+  assert.match(updateConfig, /requireStrictBoolean\(\s*ctx\.payload\.communityEnabled/);
+  assert.match(updateConfig, /requireStrictBoolean\(\s*ctx\.payload\.announcementsEnabled/);
+
+  const notify = fs.readFileSync(path.resolve('functions/api/sendAdminNotification.ts'), 'utf8');
+  assert.match(notify, /sha256Hex/);
+  assert.match(notify, /status:\s*'queued'/);
 });
 
 console.log(`\nAll ${passed} security & validation tests passed.`);
