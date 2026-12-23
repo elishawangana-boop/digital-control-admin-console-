@@ -50,6 +50,7 @@ export const ALLOWED_COLLECTIONS = new Set([
   'notificationHistory',
   'users',
   'communityReports',
+  'communityPosts',
 ]);
 
 export const LOGIN_AUDIT_THROTTLE_MS = 15 * 60 * 1000;

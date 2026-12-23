@@ -24,6 +24,7 @@ export interface AdminRequestContext {
   payload: Record<string, unknown>;
   db: FirestoreRestClient;
   auth: IdentityToolkitClient;
+  accessToken: string;
 }
 
 const recentDeniedLogs = new Map<string, number>();
@@ -405,7 +406,72 @@ export function createAdminHandler(
       const db = new FirestoreRestClient(PROJECT_ID, DATABASE_ID, accessToken);
       const auth = new IdentityToolkitClient(PROJECT_ID, accessToken);
 
-      const data = await handler({ token, payload, db, auth });
+      const data = await handler({ token, payload, db, auth, accessToken });
+      return jsonResponse({ data }, 200, originHeader);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        return jsonResponse(
+          { error: { code: error.code, message: error.message } },
+          error.status,
+          originHeader
+        );
+      }
+      return jsonResponse(
+        { error: { code: 'internal', message: 'An unexpected server error occurred.' } },
+        500,
+        originHeader
+      );
+    }
+  };
+
+  return { onRequestOptions, onRequestPost };
+}
+
+/**
+ * Handler wrapper for signed-in non-admin app users (e.g. Android in-app support form).
+ * Still verifies Firebase ID token signature, expiry, issuer, audience, and project target.
+ * Never grants access to /admins or privileged endpoints.
+ */
+export function createAuthenticatedUserHandler(
+  handler: (ctx: {
+    token: VerifiedToken;
+    payload: Record<string, unknown>;
+    db: FirestoreRestClient;
+  }) => Promise<unknown>
+): {
+  onRequestOptions: (context: PagesFunctionContext) => Response;
+  onRequestPost: (context: PagesFunctionContext) => Promise<Response>;
+} {
+  const onRequestOptions = (context: PagesFunctionContext): Response => {
+    const { allowed, originHeader } = getAllowedOrigin(context.request, context.env);
+    if (!allowed) {
+      return new Response(null, { status: 403, headers: { Vary: 'Origin' } });
+    }
+    return new Response(null, { status: 204, headers: buildHeaders(originHeader) });
+  };
+
+  const onRequestPost = async (context: PagesFunctionContext): Promise<Response> => {
+    const { allowed, originHeader } = getAllowedOrigin(context.request, context.env);
+    if (!allowed) {
+      return jsonResponse(
+        { error: { code: 'permission-denied', message: 'Cross-origin request denied.' } },
+        403,
+        null
+      );
+    }
+
+    try {
+      assertTargetConfig(context.env);
+      const idToken = extractBearerToken(context.request);
+      const token = await verifyFirebaseIdToken(idToken, PROJECT_ID);
+      if (!token.uid) {
+        throw new ApiError('unauthenticated', 'Valid authenticated user token is required.');
+      }
+      const payload = await parseJsonPayload(context.request);
+      const accessToken = await getGoogleAccessToken(context.env);
+      const db = new FirestoreRestClient(PROJECT_ID, DATABASE_ID, accessToken);
+
+      const data = await handler({ token, payload, db });
       return jsonResponse({ data }, 200, originHeader);
     } catch (error) {
       if (error instanceof ApiError) {

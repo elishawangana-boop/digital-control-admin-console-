@@ -86,7 +86,7 @@ export function NotificationsPage() {
     setSending(true);
     setFeedback(null);
     try {
-      await invokeSendAdminNotification({
+      const result = await invokeSendAdminNotification({
         title: title.trim(),
         body: body.trim(),
         audience,
@@ -95,10 +95,27 @@ export function NotificationsPage() {
       setTitle('');
       setBody('');
       setTargetUserId('');
+      const dispatchStatus = result.status ?? 'queued';
+      const tone =
+        dispatchStatus === 'sent'
+          ? 'success'
+          : dispatchStatus === 'failed'
+            ? 'error'
+            : 'warning';
+      const heading =
+        dispatchStatus === 'sent'
+          ? 'Announcement sent'
+          : dispatchStatus === 'partial'
+            ? 'Announcement partially delivered'
+            : dispatchStatus === 'failed'
+              ? 'Announcement failed to deliver'
+              : 'Announcement saved as queued';
       setFeedback({
-        tone: 'success',
-        title: 'Notification queued',
-        text: 'Recorded in /notificationHistory with status "queued" via sendAdminNotification. Device push delivery requires a connected FCM worker. Existing community triggers remain untouched.',
+        tone,
+        title: heading,
+        text:
+          result.deliveryNote ??
+          'Recorded in /notificationHistory. Existing community triggers remain untouched.',
       });
       await loadHistory();
     } catch (error) {
@@ -107,7 +124,7 @@ export function NotificationsPage() {
         title: 'Dispatch failed',
         text:
           error instanceof Error
-            ? `${error.message} (Ensure sendAdminNotification is deployed on europe-west2.)`
+            ? error.message
             : 'Unable to dispatch notification.',
       });
     } finally {
@@ -135,7 +152,7 @@ export function NotificationsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <SectionCard
           title="Compose announcement"
-          subtitle="Owner-only · Queues records via sendAdminNotification (FCM worker required for device push)"
+          subtitle="Owner-only · Dispatches via FCM HTTP v1 (falls back to queued if IAM role is pending)"
         >
           <div className="space-y-4 text-xs">
             <label className="block space-y-1.5">
@@ -365,6 +382,14 @@ export function NotificationsPage() {
                   <span className="text-[#80879E]">Created</span>
                   <span className="font-mono text-[#A5AAB9]">{formatDateTime(selected.createdAt)}</span>
                 </div>
+                {selected.deliveryNote && (
+                  <div className="pt-3">
+                    <p className="font-medium text-[#80879E]">Delivery note</p>
+                    <p className="mt-1.5 rounded-lg bg-[#1F2333] p-3 leading-relaxed text-[#A5AAB9]">
+                      {selected.deliveryNote}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -373,9 +398,9 @@ export function NotificationsPage() {
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Confirm notification dispatch"
-        description={`Queue "${title.trim()}" for ${audience.replace('_', ' ')} in /notificationHistory? Device push delivery requires a connected FCM worker. Duplicate safeguards are enforced by the backend hourly digest.`}
-        confirmLabel="Queue announcement"
+        title="Confirm announcement dispatch"
+        description={`Send "${title.trim()}" to ${audience.replace('_', ' ')} via FCM and log it in /notificationHistory? If FCM IAM permission or device tokens are missing yet, it will be safely saved as queued. Duplicate safeguards are enforced by the hourly digest.`}
+        confirmLabel="Send announcement"
         busy={sending}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDispatch()}

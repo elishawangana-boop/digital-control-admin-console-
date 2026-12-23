@@ -105,6 +105,7 @@ export interface NotificationRecord {
   targetCount?: number;
   successCount?: number;
   failureCount?: number;
+  deliveryNote?: string;
   createdBy?: string;
   createdAt: string | null;
 }
@@ -138,6 +139,14 @@ export interface CommunityReportSummary {
   reason?: string;
   status?: string;
   targetType?: string;
+  postId?: string;
+  commentId?: string;
+  targetId?: string;
+  details?: string;
+  moderationAction?: string;
+  resolvedBy?: string;
+  resolvedAt?: string | null;
+  resolutionNote?: string;
   createdAt: string | null;
 }
 

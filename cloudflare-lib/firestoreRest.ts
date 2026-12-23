@@ -369,6 +369,26 @@ export class FirestoreRestClient {
     await this.commitWrites([this.buildUpdateWrite(collection, docId, data)]);
   }
 
+  async delete(collection: string, docId: string): Promise<void> {
+    await this.commitWrites([this.buildDeleteWrite(collection, docId)]);
+  }
+
+  async deleteSubdocument(
+    parentCollection: 'communityPosts',
+    parentId: string,
+    subCollection: 'comments',
+    subId: string
+  ): Promise<void> {
+    if (parentCollection !== 'communityPosts' || subCollection !== 'comments') {
+      throw new ApiError('invalid-argument', 'Disallowed subcollection path.');
+    }
+    if (!ID_PATTERN.test(parentId) || !ID_PATTERN.test(subId)) {
+      throw new ApiError('invalid-argument', 'Invalid document identifier.');
+    }
+    const docName = `${this.documentPrefix}/${parentCollection}/${parentId}/${subCollection}/${subId}`;
+    await this.commitWrites([{ delete: docName, currentDocument: { exists: true } }]);
+  }
+
   async runTransaction<T>(
     fn: (tx: {
       get: (collection: string, docId: string) => Promise<FirestoreDocSnapshot>;

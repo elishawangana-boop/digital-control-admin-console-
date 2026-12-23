@@ -10,7 +10,7 @@ const GOOGLE_JWK_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const OAUTH_SCOPES =
-  'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit';
+  'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/firebase.messaging';
 
 interface GoogleJwk extends JsonWebKey {
   kid?: string;

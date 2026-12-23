@@ -818,4 +818,59 @@ test('Owner-only /api/listUsers and /api/listCommunityReports protect privacy an
   assert.match(api, /'listCommunityReports'/);
 });
 
+test('FCM push delivery, community moderation, support ticket, and public config endpoints preserve invariants', () => {
+  const fcm = fs.readFileSync(path.resolve('cloudflare-lib/fcm.ts'), 'utf8');
+  const notify = fs.readFileSync(path.resolve('functions/api/sendAdminNotification.ts'), 'utf8');
+  const moderate = fs.readFileSync(path.resolve('functions/api/moderateCommunityReport.ts'), 'utf8');
+  const submitTicket = fs.readFileSync(path.resolve('functions/api/submitSupportTicket.ts'), 'utf8');
+  const publicConfig = fs.readFileSync(path.resolve('functions/api/getPublicConfig.ts'), 'utf8');
+  const gauth = fs.readFileSync(path.resolve('cloudflare-lib/googleAuth.ts'), 'utf8');
+  const fsRest = fs.readFileSync(path.resolve('cloudflare-lib/firestoreRest.ts'), 'utf8');
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+  const guide = fs.readFileSync(path.resolve('docs/ANDROID_INTEGRATION_GUIDE.md'), 'utf8');
+
+  // FCM scope & honest fallback (never fakes sent on 403 or missing tokens)
+  assert.match(gauth, /https:\/\/www\.googleapis\.com\/auth\/firebase\.messaging/);
+  assert.match(fcm, /fcm\.googleapis\.com\/v1\/projects\//);
+  assert.match(fcm, /ANNOUNCEMENT_TOPIC = 'digital_control_all'/);
+  assert.match(fcm, /PERMISSION_DENIED/);
+  assert.match(fcm, /status: 'queued'/);
+  assert.match(notify, /sendTopicAnnouncement/);
+  assert.match(notify, /sendDeviceTokenAnnouncement/);
+  assert.match(notify, /deliveryNote/);
+
+  // Firestore delete helpers strictly allowlisted
+  assert.match(types, /'communityPosts'/);
+  assert.match(fsRest, /parentCollection !== 'communityPosts' \|\| subCollection !== 'comments'/);
+
+  // Community moderation strictly Owner-only + audit logged
+  assert.match(moderate, /requireActiveAdmin\(ctx, 'analytics\.view'\)/);
+  assert.match(moderate, /requireOwner\(actor\)/);
+  assert.match(moderate, /requireValidId\(ctx\.payload\.reportId, 'reportId'\)/);
+  assert.match(moderate, /community\.report_moderated/);
+  assert.match(moderate, /deleteSubdocument/);
+  assert.equal(/PRIVATE KEY|@gmail\.com/i.test(moderate), false);
+
+  // In-app support ticket strictly derives userId from verified token and checks config toggle
+  assert.match(submitTicket, /createAuthenticatedUserHandler/);
+  assert.match(submitTicket, /supportSubmissionEnabled === false/);
+  assert.match(submitTicket, /userId: ctx\.token\.uid/);
+  assert.match(submitTicket, /source: 'android_app'/);
+  assert.match(submitTicket, /support\.user_ticket_submitted/);
+  assert.equal(/ctx\.payload\.userId|ctx\.payload\.status|ctx\.payload\.priority/.test(submitTicket), false);
+
+  // Public config endpoint is read-only GET, cached, and omits secrets/admin metadata
+  assert.match(publicConfig, /export async function onRequestGet/);
+  assert.equal(/onRequestPost|onRequestPut|onRequestDelete/.test(publicConfig), false);
+  assert.match(publicConfig, /public, max-age=60/);
+  assert.match(publicConfig, /maintenanceMode/);
+  assert.equal(/PRIVATE KEY|@gmail\.com|adminAuditLogs|admins/i.test(publicConfig), false);
+
+  // Android integration guide documents all 4 integrations cleanly
+  assert.match(guide, /\/api\/getPublicConfig/);
+  assert.match(guide, /digital_control_all/);
+  assert.match(guide, /\/api\/submitSupportTicket/);
+  assert.match(guide, /roles\/firebasecloudmessaging\.admin/);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

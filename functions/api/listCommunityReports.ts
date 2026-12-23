@@ -46,6 +46,18 @@ const endpoint = createAdminHandler(async (ctx) => {
 
   const reports = docs.map((docSnap) => {
     const data = docSnap.data ?? {};
+    const postId = typeof data.postId === 'string' ? data.postId : undefined;
+    const commentId = typeof data.commentId === 'string' ? data.commentId : undefined;
+    const targetId =
+      typeof data.targetId === 'string'
+        ? data.targetId
+        : commentId ?? postId ?? undefined;
+    const rawDetails =
+      typeof data.details === 'string'
+        ? data.details
+        : typeof data.description === 'string'
+          ? data.description
+          : undefined;
     return {
       id: docSnap.id,
       reason: typeof data.reason === 'string' ? data.reason : undefined,
@@ -55,9 +67,21 @@ const endpoint = createAdminHandler(async (ctx) => {
           ? data.targetType
           : typeof data.type === 'string'
             ? data.type
-            : typeof data.postId === 'string'
-              ? 'community_post'
-              : undefined,
+            : commentId
+              ? 'community_comment'
+              : postId
+                ? 'community_post'
+                : undefined,
+      postId,
+      commentId,
+      targetId,
+      details: rawDetails ? rawDetails.slice(0, 300) : undefined,
+      moderationAction:
+        typeof data.moderationAction === 'string' ? data.moderationAction : undefined,
+      resolvedBy: typeof data.resolvedBy === 'string' ? data.resolvedBy : undefined,
+      resolvedAt: toIsoString(data.resolvedAt),
+      resolutionNote:
+        typeof data.resolutionNote === 'string' ? data.resolutionNote.slice(0, 500) : undefined,
       createdAt: toIsoString(data.createdAt),
     };
   });

@@ -545,6 +545,7 @@ export async function fetchNotificationHistory(maxRows = 50): Promise<QueryOutco
         targetCount: typeof data.targetCount === 'number' ? data.targetCount : undefined,
         successCount: typeof data.successCount === 'number' ? data.successCount : undefined,
         failureCount: typeof data.failureCount === 'number' ? data.failureCount : undefined,
+        deliveryNote: typeof data.deliveryNote === 'string' ? data.deliveryNote : undefined,
         createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
         createdAt: toIso(data.createdAt),
       };
@@ -642,8 +643,31 @@ export async function invokeSendAdminNotification(input: {
   body: string;
   audience: 'all_users' | 'active_users' | 'specific_user';
   targetUserId?: string;
-}): Promise<void> {
-  await callAdminEndpoint('sendAdminNotification', input);
+}): Promise<{
+  notificationId?: string;
+  status?: NotificationRecord['status'];
+  targetCount?: number;
+  successCount?: number;
+  failureCount?: number;
+  deliveryNote?: string;
+}> {
+  return callAdminEndpoint('sendAdminNotification', input);
+}
+
+export async function invokeModerateCommunityReport(input: {
+  reportId: string;
+  action: 'resolve_report' | 'dismiss_report' | 'delete_post' | 'delete_comment';
+  postId?: string;
+  commentId?: string;
+  resolutionNote?: string;
+}): Promise<{
+  reportId?: string;
+  status?: string;
+  action?: string;
+  contentDeleted?: boolean;
+  alreadyMissing?: boolean;
+}> {
+  return callAdminEndpoint('moderateCommunityReport', input);
 }
 
 export async function invokeCreateSupportCase(input: {

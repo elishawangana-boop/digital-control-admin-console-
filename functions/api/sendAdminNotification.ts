@@ -8,13 +8,33 @@ import {
   writeAuditLog,
 } from '../../cloudflare-lib/adminCore';
 import { sha256Hex } from '../../cloudflare-lib/crypto';
+import {
+  sendDeviceTokenAnnouncement,
+  sendTopicAnnouncement,
+} from '../../cloudflare-lib/fcm';
 import { SERVER_TIMESTAMP } from '../../cloudflare-lib/firestoreRest';
-import { ApiError, VALID_AUDIENCES } from '../../cloudflare-lib/types';
+import { ApiError, PROJECT_ID, VALID_AUDIENCES } from '../../cloudflare-lib/types';
+
+function extractUserTokens(data: Record<string, unknown> | null): string[] {
+  if (!data) return [];
+  const collected: string[] = [];
+  if (typeof data.fcmToken === 'string' && data.fcmToken.trim()) {
+    collected.push(data.fcmToken.trim());
+  }
+  if (Array.isArray(data.fcmTokens)) {
+    for (const item of data.fcmTokens) {
+      if (typeof item === 'string' && item.trim()) {
+        collected.push(item.trim());
+      }
+    }
+  }
+  return collected;
+}
 
 /**
- * 9. Owner-only notification dispatch queue with atomic duplicate suppression.
- * Queues documents as `status: 'queued'` — never replaces the four preserved
- * Android community notification triggers.
+ * 9. Owner-only notification dispatch endpoint with atomic duplicate suppression
+ * and real FCM HTTP v1 delivery. Never replaces the four preserved Android
+ * community notification triggers.
  */
 const endpoint = createAdminHandler(async (ctx) => {
   const { admin: actor } = await requireActiveAdmin(ctx, 'notifications.manage');
@@ -61,23 +81,69 @@ const endpoint = createAdminHandler(async (ctx) => {
     if (error instanceof ApiError && error.code === 'already-exists') {
       throw new ApiError(
         'already-exists',
-        'An identical announcement was already queued in this hour window. Duplicate suppressed.'
+        'An identical announcement was already sent or queued in this hour window. Duplicate suppressed.'
       );
     }
     throw error;
   }
 
+  const dispatch =
+    audience === 'specific_user' && targetUserId
+      ? await (async () => {
+          const userSnap = await ctx.db.get('users', targetUserId);
+          const tokens = extractUserTokens(userSnap.data);
+          return sendDeviceTokenAnnouncement({
+            projectId: PROJECT_ID,
+            accessToken: ctx.accessToken,
+            tokens,
+            title,
+            body,
+            notificationId,
+          });
+        })()
+      : await sendTopicAnnouncement({
+          projectId: PROJECT_ID,
+          accessToken: ctx.accessToken,
+          title,
+          body,
+          notificationId,
+        });
+
+  await ctx.db.update('notificationHistory', notificationId, {
+    status: dispatch.status,
+    targetCount: dispatch.targetCount,
+    successCount: dispatch.successCount,
+    failureCount: dispatch.failureCount,
+    deliveryNote: dispatch.deliveryNote,
+    ...(dispatch.status === 'sent' || dispatch.status === 'partial'
+      ? { sentAt: SERVER_TIMESTAMP }
+      : {}),
+  });
+
   await writeAuditLog(ctx.db, {
     actorUid: actor.uid,
     actorEmail: actor.email,
     actorRole: actor.role,
-    action: 'notification.queued',
+    action: `notification.${dispatch.status}`,
     targetResource: `notificationHistory/${notificationId}`,
-    result: 'success',
-    metadata: { audience, ...(targetUserId ? { targetUserId } : {}) },
+    result: dispatch.status === 'failed' ? 'failure' : 'success',
+    metadata: {
+      audience,
+      ...(targetUserId ? { targetUserId } : {}),
+      targetCount: dispatch.targetCount,
+      successCount: dispatch.successCount,
+      failureCount: dispatch.failureCount,
+    },
   });
 
-  return { notificationId, status: 'queued' };
+  return {
+    notificationId,
+    status: dispatch.status,
+    targetCount: dispatch.targetCount,
+    successCount: dispatch.successCount,
+    failureCount: dispatch.failureCount,
+    deliveryNote: dispatch.deliveryNote,
+  };
 });
 
 export const onRequestOptions = endpoint.onRequestOptions;
