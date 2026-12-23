@@ -235,10 +235,14 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
   } catch (callableError) {
     const code = extractErrorCode(callableError);
     if (code === 'functions/permission-denied' || code === 'functions/unauthenticated') {
+      const serverMessage =
+        callableError instanceof Error && callableError.message.trim()
+          ? callableError.message.trim()
+          : 'This Google account is not registered as an active administrator.';
       return {
         profile: null,
         reason: 'not_registered',
-        message: 'This Google account is not registered as an active administrator.',
+        message: serverMessage,
       };
     }
     if (code !== 'functions/not-found' && code !== 'functions/unimplemented') {
