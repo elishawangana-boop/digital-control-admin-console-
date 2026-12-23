@@ -790,4 +790,32 @@ test('Cloudflare Pages Functions backend mirrors all 9 endpoints and preserves e
   assert.match(notify, /status:\s*'queued'/);
 });
 
+test('Owner-only /api/listUsers and /api/listCommunityReports protect privacy and enforce requireOwner', () => {
+  const listUsers = fs.readFileSync(path.resolve('functions/api/listUsers.ts'), 'utf8');
+  const listReports = fs.readFileSync(path.resolve('functions/api/listCommunityReports.ts'), 'utf8');
+  const fsRest = fs.readFileSync(path.resolve('cloudflare-lib/firestoreRest.ts'), 'utf8');
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+  const api = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
+
+  assert.match(listUsers, /requireActiveAdmin\(ctx, 'users\.view'\)/);
+  assert.match(listUsers, /requireOwner\(actor\)/);
+  assert.match(listUsers, /ctx\.db\.count\('users'\)/);
+  assert.match(listUsers, /ctx\.db\.list\('users', maxRows\)/);
+  assert.match(listUsers, /raw > 200/);
+  assert.equal(/pinHash|password|privateHabits|installedApps/.test(listUsers), false);
+  assert.match(listUsers, /export const onRequestPost = endpoint\.onRequestPost;/);
+
+  assert.match(listReports, /requireActiveAdmin\(ctx, 'analytics\.view'\)/);
+  assert.match(listReports, /requireOwner\(actor\)/);
+  assert.match(listReports, /ctx\.db\.count\('communityReports'\)/);
+  assert.match(listReports, /ctx\.db\.list\('communityReports', maxRows\)/);
+  assert.match(listReports, /raw > 200/);
+  assert.match(listReports, /export const onRequestPost = endpoint\.onRequestPost;/);
+
+  assert.match(types, /'communityReports'/);
+  assert.match(fsRest, /:runAggregationQuery/);
+  assert.match(api, /callAdminEndpoint<\{ users\?: ManagedUser\[\]; totalCount\?: number \}>\('listUsers'/);
+  assert.match(api, /'listCommunityReports'/);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

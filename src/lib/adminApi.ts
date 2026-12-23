@@ -302,6 +302,30 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
 }
 
 export async function safeCountCollection(collectionName: string): Promise<QueryOutcome<number | null>> {
+  if (collectionName === 'users' || collectionName === 'communityReports') {
+    const endpoint = collectionName === 'users' ? 'listUsers' : 'listCommunityReports';
+    try {
+      const res = await callAdminEndpoint<{ totalCount?: number }>(endpoint, {
+        countOnly: true,
+      });
+      const count = typeof res.totalCount === 'number' && Number.isFinite(res.totalCount) ? res.totalCount : 0;
+      return {
+        data: count,
+        availability: count > 0 ? 'live' : 'empty',
+        message: count > 0 ? 'Live count retrieved via Owner-only backend API.' : `Collection "${collectionName}" currently has 0 documents.`,
+        source: `API /${endpoint}`,
+      };
+    } catch (error) {
+      const classified = classifyError(error);
+      return {
+        data: null,
+        availability: classified.availability,
+        message: classified.message,
+        source: `API /${endpoint}`,
+      };
+    }
+  }
+
   try {
     const snap = await getCountFromServer(collection(db, collectionName));
     const count = snap.data().count;
@@ -323,39 +347,23 @@ export async function safeCountCollection(collectionName: string): Promise<Query
 }
 
 /**
- * Fetches users strictly omitting sensitive fields (PINs, PIN hashes,
- * auth secrets, private habit payloads, or local device app lists).
+ * Fetches users strictly via the Owner-only Cloudflare backend endpoint,
+ * omitting sensitive fields (PINs, PIN hashes, auth secrets, private habit
+ * payloads, or local device app lists) while keeping Firestore /users locked.
  */
 export async function fetchUsersDirectory(maxRows = 50): Promise<QueryOutcome<ManagedUser[]>> {
   const path = 'users';
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
   try {
-    const q = query(collection(db, path), limit(maxRows));
-    const snap = await getDocs(q);
-    const rows: ManagedUser[] = snap.docs.map((docSnap) => {
-      const d = docSnap.data();
-      // Explicitly pick only safe administrative account fields.
-      return {
-        uid: docSnap.id,
-        displayName: typeof d.displayName === 'string' ? d.displayName : typeof d.name === 'string' ? d.name : null,
-        email: typeof d.email === 'string' ? d.email : null,
-        provider: typeof d.authProvider === 'string' ? d.authProvider : typeof d.provider === 'string' ? d.provider : 'Firebase Auth',
-        status: d.disabled === true || d.status === 'suspended' ? 'suspended' : d.status === 'active' ? 'active' : 'unknown',
-        subscriptionTier:
-          typeof d.subscriptionTier === 'string'
-            ? d.subscriptionTier
-            : typeof d.plan === 'string'
-              ? d.plan
-              : null,
-        createdAt: toIso(d.createdAt),
-        lastActiveAt: toIso(d.lastActiveAt ?? d.lastSeenAt ?? d.updatedAt),
-        sourceCollection: path,
-      };
+    const res = await callAdminEndpoint<{ users?: ManagedUser[]; totalCount?: number }>('listUsers', {
+      limit: safeLimit,
     });
+    const rows = Array.isArray(res.users) ? res.users : [];
     return {
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} user record(s).` : 'No user documents returned from /users.',
-      source: `Firestore /${path}`,
+      source: `API /listUsers`,
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -370,31 +378,18 @@ export async function fetchUsersDirectory(maxRows = 50): Promise<QueryOutcome<Ma
 
 export async function fetchCommunityReports(maxRows = 25): Promise<QueryOutcome<CommunityReportSummary[]>> {
   const path = 'communityReports';
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
   try {
-    const q = query(collection(db, path), limit(maxRows));
-    const snap = await getDocs(q);
-    const rows: CommunityReportSummary[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        reason: typeof data.reason === 'string' ? data.reason : undefined,
-        status: typeof data.status === 'string' ? data.status : undefined,
-        targetType:
-          typeof data.targetType === 'string'
-            ? data.targetType
-            : typeof data.type === 'string'
-              ? data.type
-              : typeof data.postId === 'string'
-                ? 'community_post'
-                : undefined,
-        createdAt: toIso(data.createdAt),
-      };
-    });
+    const res = await callAdminEndpoint<{ reports?: CommunityReportSummary[]; totalCount?: number }>(
+      'listCommunityReports',
+      { limit: safeLimit }
+    );
+    const rows = Array.isArray(res.reports) ? res.reports : [];
     return {
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} report(s).` : 'No community reports found.',
-      source: `Firestore /${path}`,
+      source: `API /listCommunityReports`,
     };
   } catch (error) {
     const classified = classifyError(error);

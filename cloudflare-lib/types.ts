@@ -49,6 +49,7 @@ export const ALLOWED_COLLECTIONS = new Set([
   'appConfiguration',
   'notificationHistory',
   'users',
+  'communityReports',
 ]);
 
 export const LOGIN_AUDIT_THROTTLE_MS = 15 * 60 * 1000;

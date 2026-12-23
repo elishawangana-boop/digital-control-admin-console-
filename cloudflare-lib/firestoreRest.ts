@@ -215,6 +215,73 @@ export class FirestoreRestClient {
     };
   }
 
+  async list(collection: string, maxRows = 100): Promise<FirestoreDocSnapshot[]> {
+    if (!ALLOWED_COLLECTIONS.has(collection)) {
+      throw new ApiError('invalid-argument', `Disallowed collection "${collection}".`);
+    }
+    const pageSize = Math.max(1, Math.min(200, Math.floor(maxRows)));
+    const res = await fetch(`${this.baseUrl}/${collection}?pageSize=${pageSize}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+      },
+    });
+
+    if (res.status === 404) {
+      return [];
+    }
+    if (!res.ok) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      throw new ApiError('internal', err.message || 'Firestore list query failed.');
+    }
+
+    const body = (await res.json()) as { documents?: RawFirestoreDocument[] };
+    const docs = Array.isArray(body.documents) ? body.documents : [];
+    return docs.map((raw) => {
+      const parts = raw.name.split('/');
+      const docId = parts[parts.length - 1] || '';
+      return {
+        exists: true,
+        id: docId,
+        data: decodeFields(raw.fields),
+      };
+    });
+  }
+
+  async count(collection: string): Promise<number> {
+    if (!ALLOWED_COLLECTIONS.has(collection)) {
+      throw new ApiError('invalid-argument', `Disallowed collection "${collection}".`);
+    }
+    const res = await fetch(`${this.baseUrl}:runAggregationQuery`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        structuredAggregationQuery: {
+          structuredQuery: {
+            from: [{ collectionId: collection }],
+          },
+          aggregations: [{ alias: 'total', count: {} }],
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      throw new ApiError('internal', err.message || 'Firestore count query failed.');
+    }
+
+    const rows = (await res.json()) as Array<{
+      result?: {
+        aggregateFields?: {
+          total?: { integerValue?: string };
+        };
+      };
+    }>;
+    const rawCount = rows[0]?.result?.aggregateFields?.total?.integerValue;
+    const parsed = rawCount ? Number(rawCount) : 0;
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }
+
   private buildCreateWrite(
     collection: string,
     docId: string,
