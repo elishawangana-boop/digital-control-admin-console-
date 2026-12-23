@@ -49,15 +49,20 @@ The bootstrap transaction atomically creates three documents using `tx.create()`
    Plus `createdAt` and `updatedAt` Firestore server timestamps.
 3. **Immutable audit entry**: `/adminAuditLogs/bootstrap_<Owner Firebase Auth UID>`
 
-### Required Execution Order (Dry-Run First)
-1. Validate without writing anything:
+### Required Execution Order (Verify → Dry-Run → Execute Once)
+1. **Read-only Firebase Auth verification only** (zero Firestore access, zero writes):
+   ```bash
+   OWNER_EMAIL="<verified-owner-email>" OWNER_UID="<firebase-auth-uid>" npm run verify:owner
+   ```
+2. **Auth + Firestore dry-run** (validates lock, absence of existing Owner/target/audit docs; writes nothing):
    ```bash
    OWNER_EMAIL="<verified-owner-email>" OWNER_UID="<firebase-auth-uid>" OWNER_NAME="EW Digital Labs" npm run bootstrap:owner:dry-run
    ```
-2. Execute once only after confirming dry-run output:
+3. **Execute once only after both checks pass**:
    ```bash
    OWNER_EMAIL="<verified-owner-email>" OWNER_UID="<firebase-auth-uid>" OWNER_NAME="EW Digital Labs" CONFIRM_BOOTSTRAP=YES npm run bootstrap:owner
    ```
+*(Passing both `DRY_RUN=true` and `CONFIRM_BOOTSTRAP=YES` is rejected. Omitting `OWNER_UID` or passing a mismatched `FIRESTORE_DATABASE_ID` aborts immediately.)*
 
 *(If creating the Owner record manually in Firebase Console as a fallback, create all three documents above in the named database and never set `admin: true` on Support accounts.)*
 

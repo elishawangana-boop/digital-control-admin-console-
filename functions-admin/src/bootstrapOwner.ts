@@ -7,17 +7,22 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
  * Run strictly from a trusted local terminal or Google Cloud Shell using
  * Application Default Credentials:
  *
- *   # 1. Dry run (validates project, Auth user, UID, email, lock & schema without writing):
- *   OWNER_EMAIL="you@example.com" OWNER_UID="<firebase-auth-uid>" DRY_RUN=true npm run bootstrap:owner
+ *   # 1. Read-only Auth verification only (no Firestore reads/writes):
+ *   OWNER_EMAIL="you@example.com" OWNER_UID="<firebase-auth-uid>" npm run verify:owner
  *
- *   # 2. Execute once (requires explicit confirmation):
+ *   # 2. Dry run (validates project, DB, Auth user, UID, email, lock & schema without writing):
+ *   OWNER_EMAIL="you@example.com" OWNER_UID="<firebase-auth-uid>" npm run bootstrap:owner:dry-run
+ *
+ *   # 3. Execute once (requires explicit confirmation):
  *   OWNER_EMAIL="you@example.com" OWNER_UID="<firebase-auth-uid>" CONFIRM_BOOTSTRAP=YES npm run bootstrap:owner
  *
  * Safeguards:
  * - Never embeds service-account credentials, passwords, or private keys.
- * - Never assigns the legacy `admin: true` custom claim.
- * - Validates project ID, env project overrides, verified email, optional expected UID,
- *   and enabled Auth account status before attempting any database read/write.
+ * - Never assigns or modifies the legacy `admin: true` custom claim.
+ * - Requires both exact OWNER_EMAIL and exact OWNER_UID (no email-only fallback).
+ * - Validates project ID, env project overrides, and FIRESTORE_DATABASE_ID override.
+ * - Rejects contradictory DRY_RUN=true + CONFIRM_BOOTSTRAP=YES flags.
+ * - Validates verified email and enabled Auth account status before any DB access.
  * - Runs inside a Firestore transaction with a singleton lock document
  *   (`systemLocks/owner_bootstrap`) and `tx.create()` so concurrent runs cannot
  *   create two Owners or overwrite an existing Owner/Support record.
@@ -42,14 +47,14 @@ const OWNER_PERMISSIONS = [
   'audit.view',
 ] as const;
 
-function assertProjectMatch(): void {
-  const candidates = [
+function assertTargetMatch(): void {
+  const projectCandidates = [
     ['GOOGLE_CLOUD_PROJECT', process.env.GOOGLE_CLOUD_PROJECT],
     ['GCLOUD_PROJECT', process.env.GCLOUD_PROJECT],
     ['FIREBASE_PROJECT_ID', process.env.FIREBASE_PROJECT_ID],
   ] as const;
 
-  for (const [envName, envVal] of candidates) {
+  for (const [envName, envVal] of projectCandidates) {
     const trimmed = envVal?.trim();
     if (trimmed && trimmed !== PROJECT_ID) {
       throw new Error(
@@ -57,10 +62,17 @@ function assertProjectMatch(): void {
       );
     }
   }
+
+  const dbOverride = process.env.FIRESTORE_DATABASE_ID?.trim();
+  if (dbOverride && dbOverride !== DATABASE_ID) {
+    throw new Error(
+      `Database mismatch: FIRESTORE_DATABASE_ID is "${dbOverride}", expected "${DATABASE_ID}". Aborting.`
+    );
+  }
 }
 
 async function main() {
-  assertProjectMatch();
+  assertTargetMatch();
 
   const email = process.env.OWNER_EMAIL?.trim().toLowerCase() ?? '';
   const expectedUid = process.env.OWNER_UID?.trim() ?? '';
@@ -75,11 +87,18 @@ async function main() {
       'Set a valid OWNER_EMAIL environment variable before running bootstrap:owner.'
     );
   }
-  if (expectedUid && !ID_PATTERN.test(expectedUid)) {
-    throw new Error('OWNER_UID contains invalid characters or exceeds 128 characters.');
+  if (!expectedUid || !ID_PATTERN.test(expectedUid)) {
+    throw new Error(
+      'Set a valid OWNER_UID environment variable matching the intended Firebase Auth UID.'
+    );
   }
   if (displayName.length < 1 || displayName.length > 100) {
     throw new Error('OWNER_NAME must be between 1 and 100 characters.');
+  }
+  if (isDryRun && isConfirmed) {
+    throw new Error(
+      'Conflicting execution flags: pass either DRY_RUN=true OR CONFIRM_BOOTSTRAP=YES, not both.'
+    );
   }
   if (!isDryRun && !isConfirmed) {
     throw new Error(
@@ -99,7 +118,7 @@ async function main() {
   if (!ID_PATTERN.test(user.uid)) {
     throw new Error(`Resolved Firebase Auth UID "${user.uid}" failed ID format validation.`);
   }
-  if (expectedUid && user.uid !== expectedUid) {
+  if (user.uid !== expectedUid) {
     throw new Error(
       `UID mismatch: Firebase Auth account for ${email} has UID "${user.uid}", expected "${expectedUid}". Aborting.`
     );
@@ -146,18 +165,26 @@ async function main() {
       );
     }
 
+    const providers = user.providerData.map((p) => p.providerId).join(', ') || 'none';
+    const hasLegacyAdminClaim = user.customClaims?.admin === true;
+    const customClaimKeys = Object.keys(user.customClaims ?? {}).join(', ') || 'none';
+
     console.log(
       [
         '[DRY RUN] All safety checks passed. No data was written.',
-        `  Project ID:   ${PROJECT_ID}`,
-        `  Database ID:  ${DATABASE_ID}`,
-        `  Owner UID:    ${user.uid}`,
-        `  Owner Email:  ${email}`,
-        `  Display Name: ${displayName}`,
-        `  Role:         owner`,
-        `  Permissions:  ${OWNER_PERMISSIONS.length} (${OWNER_PERMISSIONS.join(', ')})`,
-        `  Lock Path:    /${OWNER_LOCK_PATH}`,
-        `  Audit Path:   /adminAuditLogs/bootstrap_${user.uid}`,
+        `  Project ID:          ${PROJECT_ID}`,
+        `  Database ID:         ${DATABASE_ID}`,
+        `  Owner UID:           ${user.uid}`,
+        `  Owner Email:         ${email}`,
+        `  Email Verified:      ${user.emailVerified}`,
+        `  Disabled:            ${user.disabled}`,
+        `  Providers:           ${providers}`,
+        `  Legacy admin claim:  ${hasLegacyAdminClaim} (keys: ${customClaimKeys})`,
+        `  Display Name:        ${displayName}`,
+        `  Role:                owner`,
+        `  Permissions:         ${OWNER_PERMISSIONS.length} (${OWNER_PERMISSIONS.join(', ')})`,
+        `  Lock Path:           /${OWNER_LOCK_PATH}`,
+        `  Audit Path:          /adminAuditLogs/bootstrap_${user.uid}`,
       ].join('\n')
     );
     return;

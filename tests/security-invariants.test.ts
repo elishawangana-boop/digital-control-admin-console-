@@ -226,15 +226,31 @@ test('bootstrapOwner.ts enforces transactional non-overwrite Owner provisioning'
   assert.match(src, /tx\.create\(ownerRef/);
   assert.match(src, /tx\.create\(auditRef/);
   assert.equal(/\.set\(/.test(src), false, 'bootstrapOwner must never call .set()');
-  assert.match(src, /assertProjectMatch/);
+  assert.match(src, /assertTargetMatch/);
+  assert.match(src, /FIRESTORE_DATABASE_ID/);
   assert.match(src, /OWNER_UID/);
+  assert.match(src, /if \(!expectedUid \|\| !ID_PATTERN\.test\(expectedUid\)\)/);
+  assert.match(src, /if \(isDryRun && isConfirmed\)/);
   assert.match(src, /user\.uid !== expectedUid/);
   assert.match(src, /user\.disabled/);
   assert.match(src, /user\.emailVerified/);
+  assert.match(src, /hasLegacyAdminClaim/);
   assert.match(src, /CONFIRM_BOOTSTRAP/);
   assert.match(src, /DRY_RUN/);
   assert.equal(/setCustomUserClaims/.test(src), false, 'must never assign legacy admin: true claim');
   assert.equal(/elishawangana@gmail\.com/i.test(src), false, 'bootstrapOwner must not hardcode personal email');
+});
+
+test('verifyOwner.ts is strictly read-only Auth verification with zero mutations', () => {
+  const src = fs.readFileSync(path.resolve('functions-admin/src/verifyOwner.ts'), 'utf8');
+  assert.match(src, /assertTargetMatch/);
+  assert.match(src, /FIRESTORE_DATABASE_ID/);
+  assert.match(src, /auth\.getUserByEmail/);
+  assert.match(src, /emailVerified/);
+  assert.match(src, /user\.disabled/);
+  assert.match(src, /hasLegacyAdminClaim/);
+  assert.equal(/getFirestore|runTransaction|\.set\(|\.create\(|\.update\(|\.delete\(|setCustomUserClaims/.test(src), false);
+  assert.equal(/elishawangana@gmail\.com/i.test(src), false, 'verifyOwner must not hardcode personal email');
 });
 
 // 14. Cloud Functions v2 preserve security invariants across all 9 handlers
@@ -684,6 +700,27 @@ test('PROPOSED_MERGED_firestore.rules preserves conservative Android boundaries 
   // /appConfiguration does not grant unreviewed Android client access
   const configBlock = merged.slice(merged.indexOf('match /appConfiguration/{configKey}'), merged.indexOf('match /notificationHistory/{notificationId}'));
   assert.equal(configBlock.includes("configKey == 'global'"), false);
+});
+
+test('root firebase.json and deploy-admin.yml isolate functions:admin with manual WIF deploy only', () => {
+  const fb = JSON.parse(fs.readFileSync(path.resolve('firebase.json'), 'utf8')) as {
+    firestore: Array<{ database: string; rules: string }>;
+    functions: Array<{ source: string; codebase: string; runtime: string }>;
+  };
+  assert.equal(fb.firestore.length, 1);
+  assert.equal(fb.firestore[0].database, 'ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98');
+  assert.equal(fb.firestore[0].rules, 'PROPOSED_MERGED_firestore.rules');
+  assert.equal(fb.functions.length, 1);
+  assert.equal(fb.functions[0].source, 'functions-admin');
+  assert.equal(fb.functions[0].codebase, 'admin');
+  assert.equal(fb.functions[0].runtime, 'nodejs22');
+
+  const wf = fs.readFileSync(path.resolve('.github/workflows/deploy-admin.yml'), 'utf8');
+  assert.match(wf, /workflow_dispatch:/);
+  assert.equal(/^\s*(push|pull_request):/m.test(wf), false);
+  assert.match(wf, /google-github-actions\/auth@v2/);
+  assert.match(wf, /--only functions:admin/);
+  assert.equal(/functions:default|firestore:rules|bootstrapOwner|token_format:\s*access_token/.test(wf), false);
 });
 
 console.log(`\nAll ${passed} security & validation tests passed.`);

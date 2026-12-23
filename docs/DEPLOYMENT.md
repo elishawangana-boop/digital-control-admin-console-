@@ -181,17 +181,24 @@ Firestore rules are intentionally **excluded** from the GitHub Actions workflow.
 
 Run strictly from your authenticated **Google Cloud Shell** (with Application Default Credentials) **after** `functions:admin` and `PROPOSED_MERGED_firestore.rules` are live:
 
-1. **Dry-run first** (no writes; validates project, Auth account, UID, email, `emailVerified`, enabled status, singleton lock, and non-overwrite checks):
+1. **Read-only Firebase Auth verification first** (zero Firestore access, zero writes; prints UID/email match, `emailVerified`, `disabled`, linked providers, and whether legacy `admin: true` is present):
    ```bash
    npm --prefix functions-admin ci && npm --prefix functions-admin run build
    GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
    FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
    OWNER_EMAIL="<your-verified-owner-email>" \
    OWNER_UID="<your-firebase-auth-uid>" \
-   DRY_RUN=true \
+   npm --prefix functions-admin run verify:owner
+   ```
+2. **Dry-run second** (no writes; also validates singleton lock and absence of existing Owner/target/audit docs):
+   ```bash
+   GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
+   FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
+   OWNER_EMAIL="<your-verified-owner-email>" \
+   OWNER_UID="<your-firebase-auth-uid>" \
    npm --prefix functions-admin run bootstrap:owner:dry-run
    ```
-2. **Execute exactly once** (only after dry-run passes and matches your intended account):
+3. **Execute exactly once** (only after dry-run passes and matches your intended account):
    ```bash
    GOOGLE_CLOUD_PROJECT="gen-lang-client-0268692725" \
    FIRESTORE_DATABASE_ID="ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98" \
@@ -200,7 +207,7 @@ Run strictly from your authenticated **Google Cloud Shell** (with Application De
    CONFIRM_BOOTSTRAP=YES \
    npm --prefix functions-admin run bootstrap:owner
    ```
-3. **Verify live sign-in**:
+4. **Verify live sign-in**:
    - Confirm `/admins/<uid>`, `/systemLocks/owner_bootstrap`, and `/adminAuditLogs/bootstrap_<uid>` exist in database `ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98`.
    - Confirm the Owner account did **not** receive the legacy `admin: true` custom claim.
    - Sign in at `https://digital-control-admin-console.pages.dev/` and verify `getAdminProfile` grants all 10 Owner permissions.
