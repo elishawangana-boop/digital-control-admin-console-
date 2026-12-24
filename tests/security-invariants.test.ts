@@ -902,4 +902,32 @@ test('Support Administrator pre-invites enforce least privilege, email verificat
   assert.match(revokeInvite, /admin\.support_invite_revoked/);
 });
 
+test('Support ticket listing, admin replies, and user ticket reads preserve RBAC and privacy invariants', () => {
+  const listCases = fs.readFileSync(path.resolve('functions/api/listSupportCases.ts'), 'utf8');
+  const replyCase = fs.readFileSync(path.resolve('functions/api/replySupportCase.ts'), 'utf8');
+  const listMine = fs.readFileSync(path.resolve('functions/api/listMySupportTickets.ts'), 'utf8');
+  const api = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
+  const fsRest = fs.readFileSync(path.resolve('cloudflare-lib/firestoreRest.ts'), 'utf8');
+
+  assert.match(listCases, /requireActiveAdmin\(ctx, 'support\.manage'\)/);
+  assert.match(replyCase, /requireActiveAdmin\(ctx, 'support\.manage'\)/);
+  assert.match(replyCase, /previousStatus === 'closed' && actor\.role !== 'owner'/);
+  assert.match(replyCase, /support\.case_replied/);
+  assert.match(replyCase, /sendDeviceTokenAnnouncement/);
+
+  // Android user ticket reader derives UID strictly from verified token and never leaks internalNotes
+  assert.match(listMine, /createAuthenticatedUserHandler/);
+  assert.match(listMine, /queryByEquals\('supportCases', 'userId', ctx\.token\.uid/);
+  const listMineCodeOnly = listMine
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+    .join('\n');
+  assert.equal(/internalNotes|assignedToUid/.test(listMineCodeOnly), false);
+  assert.match(fsRest, /:runQuery/);
+
+  // Frontend reads support cases via API instead of direct Firestore rules query
+  assert.match(api, /callAdminEndpoint<\{ cases\?: SupportCase\[\] \}>\('listSupportCases'/);
+  assert.match(api, /callAdminEndpoint\('replySupportCase'/);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

@@ -61,6 +61,14 @@ export interface ManagedUser {
 export type SupportStatus = 'open' | 'in_progress' | 'waiting_user' | 'resolved' | 'closed';
 export type SupportPriority = 'low' | 'normal' | 'high' | 'urgent';
 
+export interface SupportReply {
+  id: string;
+  senderRole: 'admin' | 'user';
+  senderName: string;
+  body: string;
+  createdAt: string | null;
+}
+
 export interface SupportCase {
   caseId: string;
   userId: string;
@@ -69,9 +77,13 @@ export interface SupportCase {
   description: string;
   status: SupportStatus;
   priority: SupportPriority;
+  source?: string;
   assignedToUid?: string;
   assignedToName?: string;
   internalNotes?: string;
+  replies?: SupportReply[];
+  lastReplyText?: string;
+  lastReplyAt?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }

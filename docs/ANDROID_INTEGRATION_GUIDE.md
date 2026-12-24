@@ -221,6 +221,40 @@ object SupportTicketClient {
 
 Security note: The server reads the user's UID and email strictly from the verified Firebase ID token, enforces `supportSubmissionEnabled`, blocks duplicate identical submissions within the same hour, and writes an immutable entry to `/adminAuditLogs`.
 
+### Read My Tickets & Admin Replies (`POST /api/listMySupportTickets`)
+
+To let users check their submitted issues and read your replies inside the app:
+
+```kotlin
+suspend fun fetchMyTickets(): Result<JSONArray> = withContext(Dispatchers.IO) {
+    try {
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: return@withContext Result.failure(Exception("Please sign in first."))
+        val idToken = user.getIdToken(false).await().token
+            ?: return@withContext Result.failure(Exception("Could not verify your session."))
+
+        val conn = (URL("https://digital-control-admin-console.pages.dev/api/listMySupportTickets")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $idToken")
+        }
+        conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        val tickets = JSONObject(text).optJSONObject("data")?.optJSONArray("tickets") ?: JSONArray()
+        Result.success(tickets)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+```
+
+Each ticket includes `caseId`, `subject`, `description`, `status`, `priority`, and a `replies` array (`senderName`, `body`, `createdAt`). Private admin `internalNotes` are never returned to the user.
+
 ---
 
 ## 5. Community Report Fields for Moderation Buttons

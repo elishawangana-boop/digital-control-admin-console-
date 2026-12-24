@@ -22,6 +22,7 @@ import type {
   PermissionKey,
   SupportCase,
   SupportPriority,
+  SupportReply,
   SupportStatus,
 } from '@/src/types/admin';
 
@@ -403,37 +404,18 @@ export async function fetchCommunityReports(maxRows = 25): Promise<QueryOutcome<
   }
 }
 
-export async function fetchSupportCases(maxRows = 50): Promise<QueryOutcome<SupportCase[]>> {
-  const path = 'supportCases';
+export async function fetchSupportCases(maxRows = 100): Promise<QueryOutcome<SupportCase[]>> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
   try {
-    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(maxRows));
-    const snap = await getDocs(q);
-    const rows: SupportCase[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        caseId: typeof data.caseId === 'string' ? data.caseId : d.id,
-        userId: typeof data.userId === 'string' ? data.userId : '',
-        userEmail: typeof data.userEmail === 'string' ? data.userEmail : undefined,
-        subject: typeof data.subject === 'string' ? data.subject : 'Untitled case',
-        description: typeof data.description === 'string' ? data.description : '',
-        status: (['open', 'in_progress', 'waiting_user', 'resolved', 'closed'].includes(String(data.status))
-          ? data.status
-          : 'open') as SupportStatus,
-        priority: (['low', 'normal', 'high', 'urgent'].includes(String(data.priority))
-          ? data.priority
-          : 'normal') as SupportPriority,
-        assignedToUid: typeof data.assignedToUid === 'string' ? data.assignedToUid : undefined,
-        assignedToName: typeof data.assignedToName === 'string' ? data.assignedToName : undefined,
-        internalNotes: typeof data.internalNotes === 'string' ? data.internalNotes : undefined,
-        createdAt: toIso(data.createdAt),
-        updatedAt: toIso(data.updatedAt),
-      };
+    const res = await callAdminEndpoint<{ cases?: SupportCase[] }>('listSupportCases', {
+      limit: safeLimit,
     });
+    const rows = Array.isArray(res.cases) ? res.cases : [];
     return {
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} support case(s).` : 'No support cases recorded yet.',
-      source: `Firestore /${path}`,
+      source: 'API /listSupportCases',
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -441,9 +423,23 @@ export async function fetchSupportCases(maxRows = 50): Promise<QueryOutcome<Supp
       data: [],
       availability: classified.availability,
       message: classified.message,
-      source: `Firestore /${path}`,
+      source: 'API /listSupportCases',
     };
   }
+}
+
+export async function invokeReplySupportCase(input: {
+  caseId: string;
+  message: string;
+  nextStatus?: SupportStatus;
+}): Promise<{
+  caseId?: string;
+  reply?: SupportReply;
+  status?: SupportStatus;
+  pushStatus?: string;
+  pushNote?: string;
+}> {
+  return callAdminEndpoint('replySupportCase', input);
 }
 
 export async function updateSupportCaseRecord(

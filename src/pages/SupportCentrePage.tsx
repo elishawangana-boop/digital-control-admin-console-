@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, Copy, Download, LifeBuoy, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Copy, Download, LifeBuoy, Plus, RefreshCw, Search, Send, X } from 'lucide-react';
 import {
   ConfirmDialog,
   EmptyState,
@@ -16,6 +16,7 @@ import { useAuth } from '@/src/context/AuthContext';
 import {
   fetchSupportCases,
   invokeCreateSupportCase,
+  invokeReplySupportCase,
   updateSupportCaseRecord,
   type QueryOutcome,
 } from '@/src/lib/adminApi';
@@ -45,6 +46,13 @@ export function SupportCentrePage() {
   const [saveMessage, setSaveMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [copiedCaseId, setCopiedCaseId] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [replyStatus, setReplyStatus] = useState<SupportStatus>('waiting_user');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyFeedback, setReplyFeedback] = useState<{
+    tone: 'success' | 'error' | 'warning';
+    text: string;
+  } | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newUserId, setNewUserId] = useState(initialQuery);
@@ -94,6 +102,54 @@ export function SupportCentrePage() {
     setDraftNotes(item.internalNotes ?? '');
     setSaveMessage(null);
     setCopiedCaseId(false);
+    setReplyText('');
+    setReplyStatus(
+      item.status === 'open' || item.status === 'in_progress' ? 'waiting_user' : item.status
+    );
+    setReplyFeedback(null);
+  };
+
+  const handleSendReply = async () => {
+    if (!selected || isPreviewMode) return;
+    const trimmed = replyText.trim();
+    if (!trimmed) {
+      setReplyFeedback({ tone: 'error', text: 'Write a reply message first.' });
+      return;
+    }
+    setSendingReply(true);
+    setReplyFeedback(null);
+    try {
+      const res = await invokeReplySupportCase({
+        caseId: selected.caseId,
+        message: trimmed,
+        nextStatus: replyStatus,
+      });
+      setReplyText('');
+      const nextStatus = res.status ?? replyStatus;
+      setDraftStatus(nextStatus);
+      setSelected((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: nextStatus,
+              assignedToName: adminProfile?.displayName,
+              replies: res.reply ? [...(prev.replies ?? []), res.reply] : prev.replies,
+            }
+          : null
+      );
+      setReplyFeedback({
+        tone: res.pushStatus === 'sent' ? 'success' : 'warning',
+        text: res.pushNote ?? 'Reply saved to the ticket.',
+      });
+      await loadCases();
+    } catch (error) {
+      setReplyFeedback({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Unable to send reply.',
+      });
+    } finally {
+      setSendingReply(false);
+    }
   };
 
   const handleCopyCaseId = async () => {
@@ -530,10 +586,75 @@ export function SupportCentrePage() {
 
             <div className="mt-5 space-y-5 text-xs">
               <div>
-                <p className="font-medium text-[#80879E]">Submitted description</p>
+                <p className="font-medium text-[#80879E]">
+                  Submitted description
+                  {selected.source === 'android_app' ? ' · Sent from Android app' : ''}
+                </p>
                 <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-[#1F2333] p-3.5 leading-relaxed text-[#F1F3F9]">
                   {selected.description}
                 </p>
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-[#272C40] bg-[#131624] p-4">
+                <p className="font-semibold text-[#F1F3F9]">Reply to user</p>
+
+                {(selected.replies ?? []).length > 0 && (
+                  <div className="space-y-2.5 max-h-52 overflow-y-auto pr-1">
+                    {(selected.replies ?? []).map((reply) => (
+                      <div
+                        key={reply.id || `${reply.createdAt}-${reply.body.slice(0, 8)}`}
+                        className="rounded-lg border border-[#272C40] bg-[#1F2333] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#80879E]">
+                          <span className="font-medium text-[#B599FF]">{reply.senderName}</span>
+                          <span className="font-mono">{formatDateTime(reply.createdAt)}</span>
+                        </div>
+                        <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-[#F1F3F9]">
+                          {reply.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <textarea
+                  rows={3}
+                  maxLength={2000}
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  placeholder="Write a helpful reply visible to the user inside the Android app…"
+                  className="w-full rounded-lg border border-[#272C40] bg-[#1F2333] p-3 text-xs text-[#F1F3F9] placeholder-[#6F768C] focus:border-[#9164FF] focus:outline-none"
+                />
+
+                {replyFeedback && (
+                  <NoticeBanner
+                    tone={replyFeedback.tone}
+                    title={replyFeedback.tone === 'error' ? 'Reply failed' : 'Reply sent'}
+                    message={replyFeedback.text}
+                  />
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <select
+                    aria-label="Status after reply"
+                    value={replyStatus}
+                    onChange={(e) => setReplyStatus(e.target.value as SupportStatus)}
+                    className="h-9 rounded-lg border border-[#272C40] bg-[#1F2333] px-2.5 text-xs text-[#F1F3F9]"
+                  >
+                    <option value="waiting_user">Set: Waiting on user</option>
+                    <option value="in_progress">Set: In progress</option>
+                    <option value="resolved">Set: Resolved</option>
+                  </select>
+
+                  <PrimaryButton
+                    type="button"
+                    onClick={() => void handleSendReply()}
+                    disabled={sendingReply || isPreviewMode || !replyText.trim()}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>{sendingReply ? 'Sending…' : 'Send reply'}</span>
+                  </PrimaryButton>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

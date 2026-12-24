@@ -248,6 +248,56 @@ export class FirestoreRestClient {
     });
   }
 
+  async queryByEquals(
+    collection: string,
+    fieldPath: string,
+    value: string,
+    maxRows = 50
+  ): Promise<FirestoreDocSnapshot[]> {
+    if (!ALLOWED_COLLECTIONS.has(collection)) {
+      throw new ApiError('invalid-argument', `Disallowed collection "${collection}".`);
+    }
+    if (!/^[a-zA-Z0-9_]{1,64}$/.test(fieldPath)) {
+      throw new ApiError('invalid-argument', 'Invalid query field.');
+    }
+    const limit = Math.max(1, Math.min(100, Math.floor(maxRows)));
+    const res = await fetch(`${this.baseUrl}:runQuery`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: collection }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath },
+              op: 'EQUAL',
+              value: { stringValue: value },
+            },
+          },
+          limit,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      throw new ApiError('internal', err.message || 'Firestore query failed.');
+    }
+
+    const rows = (await res.json()) as Array<{ document?: RawFirestoreDocument }>;
+    return rows
+      .filter((row): row is { document: RawFirestoreDocument } => Boolean(row.document?.name))
+      .map((row) => {
+        const parts = row.document.name.split('/');
+        const docId = parts[parts.length - 1] || '';
+        return {
+          exists: true,
+          id: docId,
+          data: decodeFields(row.document.fields),
+        };
+      });
+  }
+
   async count(collection: string): Promise<number> {
     if (!ALLOWED_COLLECTIONS.has(collection)) {
       throw new ApiError('invalid-argument', `Disallowed collection "${collection}".`);
