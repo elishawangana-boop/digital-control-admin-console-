@@ -1,6 +1,7 @@
 import {
   createAdminHandler,
   requireActiveAdmin,
+  requireStrictBoolean,
 } from '../../cloudflare-lib/adminCore';
 import { ApiError } from '../../cloudflare-lib/types';
 
@@ -42,6 +43,16 @@ function parseReplies(raw: unknown) {
  */
 const endpoint = createAdminHandler(async (ctx) => {
   await requireActiveAdmin(ctx, 'support.manage');
+  const countOnly =
+    ctx.payload.countOnly === undefined
+      ? false
+      : requireStrictBoolean(ctx.payload.countOnly, 'countOnly');
+
+  const totalCount = await ctx.db.count('supportCases');
+  if (countOnly) {
+    return { cases: [], totalCount };
+  }
+
   const maxRows = parseLimit(ctx.payload.limit, 100);
   const docs = await ctx.db.list('supportCases', maxRows);
 
@@ -77,7 +88,7 @@ const endpoint = createAdminHandler(async (ctx) => {
       return bTime - aTime;
     });
 
-  return { cases };
+  return { cases, totalCount };
 });
 
 export const onRequestOptions = endpoint.onRequestOptions;

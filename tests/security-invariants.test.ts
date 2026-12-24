@@ -930,4 +930,41 @@ test('Support ticket listing, admin replies, and user ticket reads preserve RBAC
   assert.match(api, /callAdminEndpoint\('replySupportCase'/);
 });
 
+test('All remaining admin console reads route through trusted RBAC-protected /api/* endpoints', () => {
+  const listAdmins = fs.readFileSync(path.resolve('functions/api/listAdministrators.ts'), 'utf8');
+  const listAudit = fs.readFileSync(path.resolve('functions/api/listAuditLogs.ts'), 'utf8');
+  const listNotifs = fs.readFileSync(path.resolve('functions/api/listNotificationHistory.ts'), 'utf8');
+  const getAppConfig = fs.readFileSync(path.resolve('functions/api/getAppConfiguration.ts'), 'utf8');
+  const listCases = fs.readFileSync(path.resolve('functions/api/listSupportCases.ts'), 'utf8');
+  const api = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
+
+  // Owner-only lists
+  assert.match(listAdmins, /requireActiveAdmin\(ctx, 'administrators\.manage'\)/);
+  assert.match(listAdmins, /requireOwner\(actor\)/);
+  assert.match(listAudit, /requireActiveAdmin\(ctx, 'audit\.view'\)/);
+  assert.match(listAudit, /requireOwner\(actor\)/);
+  assert.match(listAudit, /countOnly/);
+
+  // Permission-scoped reads
+  assert.match(listNotifs, /requireActiveAdmin\(ctx, 'notifications\.manage'\)/);
+  assert.match(listNotifs, /countOnly/);
+  assert.match(listCases, /countOnly/);
+  assert.match(getAppConfig, /requireActiveAdmin\(ctx\)/);
+
+  // No secrets or hardcoded admin emails in new endpoints
+  for (const src of [listAdmins, listAudit, listNotifs, getAppConfig]) {
+    assert.equal(/PRIVATE KEY|@gmail\.com/i.test(src), false);
+  }
+
+  // Frontend routes all 5 previously direct reads through /api/*
+  assert.match(api, /callAdminEndpoint<\{ administrators\?: AdminProfile\[\] \}>\('listAdministrators'/);
+  assert.match(api, /callAdminEndpoint<\{ logs\?: AuditLogEntry\[\] \}>\('listAuditLogs'/);
+  assert.match(api, /callAdminEndpoint<\{ notifications\?: NotificationRecord\[\] \}>\(\s*'listNotificationHistory'/);
+  assert.match(api, /callAdminEndpoint<\{ configuration\?: AppConfiguration \| null \}>\(\s*'getAppConfiguration'/);
+  assert.match(api, /supportCases:\s*'listSupportCases'/);
+  assert.match(api, /adminAuditLogs:\s*'listAuditLogs'/);
+  assert.match(api, /notificationHistory:\s*'listNotificationHistory'/);
+  assert.equal(/\bgetDocs\s*\(/.test(api), false);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

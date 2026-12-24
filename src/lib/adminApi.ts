@@ -3,10 +3,6 @@ import {
   doc,
   getCountFromServer,
   getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
   Timestamp,
   type DocumentData,
 } from 'firebase/firestore';
@@ -304,8 +300,15 @@ export async function fetchVerifiedAdminProfile(uid: string): Promise<{
 }
 
 export async function safeCountCollection(collectionName: string): Promise<QueryOutcome<number | null>> {
-  if (collectionName === 'users' || collectionName === 'communityReports') {
-    const endpoint = collectionName === 'users' ? 'listUsers' : 'listCommunityReports';
+  const endpointMap: Record<string, string> = {
+    users: 'listUsers',
+    communityReports: 'listCommunityReports',
+    supportCases: 'listSupportCases',
+    adminAuditLogs: 'listAuditLogs',
+    notificationHistory: 'listNotificationHistory',
+  };
+  const endpoint = endpointMap[collectionName];
+  if (endpoint) {
     try {
       const res = await callAdminEndpoint<{ totalCount?: number }>(endpoint, {
         countOnly: true,
@@ -314,7 +317,7 @@ export async function safeCountCollection(collectionName: string): Promise<Query
       return {
         data: count,
         availability: count > 0 ? 'live' : 'empty',
-        message: count > 0 ? 'Live count retrieved via Owner-only backend API.' : `Collection "${collectionName}" currently has 0 documents.`,
+        message: count > 0 ? 'Live count retrieved from Firebase via backend API.' : `Collection "${collectionName}" currently has 0 documents.`,
         source: `API /${endpoint}`,
       };
     } catch (error) {
@@ -458,18 +461,14 @@ export async function updateSupportCaseRecord(
 }
 
 export async function fetchAdministrators(): Promise<QueryOutcome<AdminProfile[]>> {
-  const path = 'admins';
   try {
-    const q = query(collection(db, path), limit(50));
-    const snap = await getDocs(q);
-    const rows = snap.docs
-      .map((d) => mapAdminDoc(d.id, d.data(), 'firestore_registry'))
-      .filter((row): row is AdminProfile => row !== null);
+    const res = await callAdminEndpoint<{ administrators?: AdminProfile[] }>('listAdministrators', {});
+    const rows = Array.isArray(res.administrators) ? res.administrators : [];
     return {
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} administrator(s).` : 'No administrator documents returned.',
-      source: `Firestore /${path}`,
+      source: 'API /listAdministrators',
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -477,35 +476,23 @@ export async function fetchAdministrators(): Promise<QueryOutcome<AdminProfile[]
       data: [],
       availability: classified.availability,
       message: classified.message,
-      source: `Firestore /${path}`,
+      source: 'API /listAdministrators',
     };
   }
 }
 
 export async function fetchAuditLogs(maxRows = 100): Promise<QueryOutcome<AuditLogEntry[]>> {
-  const path = 'adminAuditLogs';
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
   try {
-    const q = query(collection(db, path), orderBy('timestamp', 'desc'), limit(maxRows));
-    const snap = await getDocs(q);
-    const rows: AuditLogEntry[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        eventId: typeof data.eventId === 'string' ? data.eventId : d.id,
-        actorUid: typeof data.actorUid === 'string' ? data.actorUid : 'unknown',
-        actorEmail: typeof data.actorEmail === 'string' ? data.actorEmail : undefined,
-        actorRole: data.actorRole === 'owner' || data.actorRole === 'support' ? data.actorRole : 'system',
-        action: typeof data.action === 'string' ? data.action : 'unknown_action',
-        targetResource: typeof data.targetResource === 'string' ? data.targetResource : 'unknown',
-        result: data.result === 'denied' || data.result === 'failure' ? data.result : 'success',
-        metadata: typeof data.metadata === 'object' && data.metadata !== null ? (data.metadata as Record<string, unknown>) : undefined,
-        timestamp: toIso(data.timestamp),
-      };
+    const res = await callAdminEndpoint<{ logs?: AuditLogEntry[] }>('listAuditLogs', {
+      limit: safeLimit,
     });
+    const rows = Array.isArray(res.logs) ? res.logs : [];
     return {
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} audit event(s).` : 'No audit log entries recorded yet.',
-      source: `Firestore /${path}`,
+      source: 'API /listAuditLogs',
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -513,45 +500,24 @@ export async function fetchAuditLogs(maxRows = 100): Promise<QueryOutcome<AuditL
       data: [],
       availability: classified.availability,
       message: classified.message,
-      source: `Firestore /${path}`,
+      source: 'API /listAuditLogs',
     };
   }
 }
 
 export async function fetchNotificationHistory(maxRows = 50): Promise<QueryOutcome<NotificationRecord[]>> {
-  const path = 'notificationHistory';
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(maxRows));
-    const snap = await getDocs(q);
-    const rows: NotificationRecord[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        notificationId: typeof data.notificationId === 'string' ? data.notificationId : d.id,
-        title: typeof data.title === 'string' ? data.title : 'Untitled notification',
-        body: typeof data.body === 'string' ? data.body : '',
-        source: (['admin_announcement', 'community_post', 'community_announcement', 'community_comment', 'community_like'].includes(
-          String(data.source)
-        )
-          ? data.source
-          : 'admin_announcement') as NotificationRecord['source'],
-        audience:
-          data.audience === 'active_users' || data.audience === 'specific_user' ? data.audience : 'all_users',
-        status: (['queued', 'sent', 'partial', 'failed'].includes(String(data.status))
-          ? data.status
-          : 'queued') as NotificationRecord['status'],
-        targetCount: typeof data.targetCount === 'number' ? data.targetCount : undefined,
-        successCount: typeof data.successCount === 'number' ? data.successCount : undefined,
-        failureCount: typeof data.failureCount === 'number' ? data.failureCount : undefined,
-        deliveryNote: typeof data.deliveryNote === 'string' ? data.deliveryNote : undefined,
-        createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
-        createdAt: toIso(data.createdAt),
-      };
-    });
+    const res = await callAdminEndpoint<{ notifications?: NotificationRecord[] }>(
+      'listNotificationHistory',
+      { limit: safeLimit }
+    );
+    const rows = Array.isArray(res.notifications) ? res.notifications : [];
     return {
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} notification record(s).` : 'No notification dispatch logs found yet.',
-      source: `Firestore /${path}`,
+      source: 'API /listNotificationHistory',
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -559,40 +525,30 @@ export async function fetchNotificationHistory(maxRows = 50): Promise<QueryOutco
       data: [],
       availability: classified.availability,
       message: classified.message,
-      source: `Firestore /${path}`,
+      source: 'API /listNotificationHistory',
     };
   }
 }
 
 export async function fetchAppConfiguration(): Promise<QueryOutcome<AppConfiguration | null>> {
-  const path = 'appConfiguration/global';
   try {
-    const snap = await getDoc(doc(db, 'appConfiguration', 'global'));
-    if (!snap.exists()) {
+    const res = await callAdminEndpoint<{ configuration?: AppConfiguration | null }>(
+      'getAppConfiguration',
+      {}
+    );
+    if (!res.configuration) {
       return {
         data: null,
         availability: 'empty',
         message: 'No global server-controlled configuration document exists yet.',
-        source: `Firestore /${path}`,
+        source: 'API /getAppConfiguration',
       };
     }
-    const d = snap.data();
     return {
-      data: {
-        key: typeof d.key === 'string' ? d.key : snap.id,
-        maintenanceMode: d.maintenanceMode === true,
-        maintenanceMessage: typeof d.maintenanceMessage === 'string' ? d.maintenanceMessage : '',
-        minimumAndroidVersion: typeof d.minimumAndroidVersion === 'string' ? d.minimumAndroidVersion : '',
-        latestAndroidVersion: typeof d.latestAndroidVersion === 'string' ? d.latestAndroidVersion : '',
-        communityEnabled: d.communityEnabled !== false,
-        supportSubmissionEnabled: d.supportSubmissionEnabled === true,
-        announcementsEnabled: d.announcementsEnabled !== false,
-        updatedAt: toIso(d.updatedAt),
-        updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : null,
-      },
+      data: res.configuration,
       availability: 'live',
-      message: 'Loaded live configuration from Firestore.',
-      source: `Firestore /${path}`,
+      message: 'Loaded live configuration from Firebase.',
+      source: 'API /getAppConfiguration',
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -600,7 +556,7 @@ export async function fetchAppConfiguration(): Promise<QueryOutcome<AppConfigura
       data: null,
       availability: classified.availability,
       message: classified.message,
-      source: `Firestore /${path}`,
+      source: 'API /getAppConfiguration',
     };
   }
 }
