@@ -8,6 +8,11 @@ import {
 import { randomUuid } from '../../cloudflare-lib/crypto';
 import { sendDeviceTokenAnnouncement } from '../../cloudflare-lib/fcm';
 import { SERVER_TIMESTAMP } from '../../cloudflare-lib/firestoreRest';
+import {
+  normalizeSupportStatus,
+  toAndroidReportStatus,
+  type SupportCollectionName,
+} from '../../cloudflare-lib/supportCollections';
 import { ApiError, PROJECT_ID, VALID_STATUSES } from '../../cloudflare-lib/types';
 
 function extractUserTokens(data: Record<string, unknown> | null): string[] {
@@ -27,9 +32,9 @@ function extractUserTokens(data: Record<string, unknown> | null): string[] {
 }
 
 /**
- * Appends an authorized admin reply to a support case, optionally updates its status,
- * sends a real FCM push notification to the user if a device token exists, and logs
- * an immutable audit event.
+ * Appends an authorized admin reply to a support case in /supportCases or Android
+ * /supportReports, syncs adminNote + status, optionally sends an FCM push notification
+ * if a device token exists, and logs an immutable audit event.
  */
 const endpoint = createAdminHandler(async (ctx) => {
   const { admin: actor } = await requireActiveAdmin(ctx, 'support.manage');
@@ -55,13 +60,18 @@ const endpoint = createAdminHandler(async (ctx) => {
   };
 
   const result = await ctx.db.runTransaction(async (tx) => {
-    const snap = await tx.get('supportCases', caseId);
+    let collectionName: SupportCollectionName = 'supportCases';
+    let snap = await tx.get('supportCases', caseId);
     if (!snap.exists || !snap.data) {
-      throw new ApiError('not-found', 'Support case not found.');
+      snap = await tx.get('supportReports', caseId);
+      if (!snap.exists || !snap.data) {
+        throw new ApiError('not-found', 'Support case not found.');
+      }
+      collectionName = 'supportReports';
     }
 
     const existing = snap.data;
-    const previousStatus = String(existing.status ?? 'open');
+    const previousStatus = normalizeSupportStatus(existing.status);
     if (previousStatus === 'closed' && actor.role !== 'owner') {
       throw new ApiError(
         'failed-precondition',
@@ -87,21 +97,38 @@ const endpoint = createAdminHandler(async (ctx) => {
         ? 'waiting_user'
         : previousStatus);
 
-    tx.update('supportCases', caseId, {
+    const updatePayload: Record<string, unknown> = {
       replies: [...existingReplies, reply],
       lastReplyText: message.slice(0, 240),
       lastReplyAt: SERVER_TIMESTAMP,
-      status: nextStatus,
+      status: collectionName === 'supportReports' ? toAndroidReportStatus(nextStatus) : nextStatus,
       assignedToUid: actor.uid,
       assignedToName: actor.displayName,
       updatedAt: SERVER_TIMESTAMP,
-    });
-
-    return {
-      userId: typeof existing.userId === 'string' ? existing.userId : '',
-      subject: typeof existing.subject === 'string' ? existing.subject : 'Support request',
-      nextStatus,
     };
+    if (collectionName === 'supportReports') {
+      updatePayload.adminNote = message;
+    }
+
+    tx.update(collectionName, caseId, updatePayload);
+
+    const userId =
+      typeof existing.userId === 'string' && existing.userId.trim()
+        ? existing.userId.trim()
+        : typeof existing.uid === 'string' && existing.uid.trim()
+          ? existing.uid.trim()
+          : typeof existing.reporterUid === 'string' && existing.reporterUid.trim()
+            ? existing.reporterUid.trim()
+            : '';
+
+    const subject =
+      typeof existing.subject === 'string' && existing.subject.trim()
+        ? existing.subject.trim()
+        : typeof existing.title === 'string' && existing.title.trim()
+          ? existing.title.trim()
+          : 'Support request';
+
+    return { collectionName, userId, subject, nextStatus };
   });
 
   // Attempt optional push notification to the user's Android device.
@@ -138,7 +165,7 @@ const endpoint = createAdminHandler(async (ctx) => {
     actorEmail: actor.email,
     actorRole: actor.role,
     action: 'support.case_replied',
-    targetResource: `supportCases/${caseId}`,
+    targetResource: `${result.collectionName}/${caseId}`,
     result: 'success',
     metadata: { replyId: reply.id, nextStatus: result.nextStatus, pushStatus },
   });

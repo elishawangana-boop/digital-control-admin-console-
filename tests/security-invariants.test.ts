@@ -967,4 +967,27 @@ test('All remaining admin console reads route through trusted RBAC-protected /ap
   assert.equal(/\bgetDocs\s*\(/.test(api), false);
 });
 
+test('Support Centre API bridges Android supportReports with status/adminNote sync and RBAC', () => {
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+  const helper = fs.readFileSync(path.resolve('cloudflare-lib/supportCollections.ts'), 'utf8');
+  const listCases = fs.readFileSync(path.resolve('functions/api/listSupportCases.ts'), 'utf8');
+  const updateCase = fs.readFileSync(path.resolve('functions/api/updateSupportCase.ts'), 'utf8');
+  const replyCase = fs.readFileSync(path.resolve('functions/api/replySupportCase.ts'), 'utf8');
+
+  assert.match(types, /'supportReports'/);
+  assert.match(helper, /toAndroidReportStatus/);
+  assert.match(helper, /'OPEN'/);
+  assert.match(helper, /'IN_PROGRESS'/);
+  assert.match(helper, /'RESOLVED'/);
+  assert.match(helper, /'CLOSED'/);
+  assert.match(listCases, /ctx\.db\.count\('supportReports'\)/);
+  assert.match(listCases, /ctx\.db\.list\('supportReports'/);
+  assert.match(updateCase, /updatePayload\.adminNote = internalNotes/);
+  assert.match(updateCase, /toAndroidReportStatus\(status\)/);
+  assert.match(replyCase, /updatePayload\.adminNote = message/);
+  assert.match(replyCase, /toAndroidReportStatus\(nextStatus\)/);
+  assert.match(updateCase, /previousStatus === 'closed' && actor\.role !== 'owner'/);
+  assert.match(replyCase, /previousStatus === 'closed' && actor\.role !== 'owner'/);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

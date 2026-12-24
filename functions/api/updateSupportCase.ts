@@ -7,9 +7,15 @@ import {
   writeAuditLog,
 } from '../../cloudflare-lib/adminCore';
 import { SERVER_TIMESTAMP } from '../../cloudflare-lib/firestoreRest';
+import {
+  normalizeSupportPriority,
+  normalizeSupportStatus,
+  toAndroidReportStatus,
+  type SupportCollectionName,
+} from '../../cloudflare-lib/supportCollections';
 import { ApiError, VALID_PRIORITIES, VALID_STATUSES } from '../../cloudflare-lib/types';
 
-/** 7. Update support case workflow fields with closed-case lock for Support Admins. */
+/** 7. Update support case workflow fields across /supportCases and Android /supportReports. */
 const endpoint = createAdminHandler(async (ctx) => {
   const { admin: actor } = await requireActiveAdmin(ctx, 'support.manage');
 
@@ -27,15 +33,20 @@ const endpoint = createAdminHandler(async (ctx) => {
     throw new ApiError('invalid-argument', 'Invalid status or priority.');
   }
 
-  const auditMeta = await ctx.db.runTransaction(async (tx) => {
-    const snap = await tx.get('supportCases', caseId);
+  const auditResult = await ctx.db.runTransaction(async (tx) => {
+    let collectionName: SupportCollectionName = 'supportCases';
+    let snap = await tx.get('supportCases', caseId);
     if (!snap.exists || !snap.data) {
-      throw new ApiError('not-found', 'Support case not found.');
+      snap = await tx.get('supportReports', caseId);
+      if (!snap.exists || !snap.data) {
+        throw new ApiError('not-found', 'Support case not found.');
+      }
+      collectionName = 'supportReports';
     }
 
     const existing = snap.data;
-    const previousStatus = String(existing.status ?? 'open');
-    const previousPriority = String(existing.priority ?? 'normal');
+    const previousStatus = normalizeSupportStatus(existing.status);
+    const previousPriority = normalizeSupportPriority(existing.priority ?? existing.severity);
 
     if (previousStatus === 'closed' && actor.role !== 'owner') {
       throw new ApiError(
@@ -66,13 +77,17 @@ const endpoint = createAdminHandler(async (ctx) => {
     }
 
     const updatePayload: Record<string, unknown> = {
-      status,
+      status: collectionName === 'supportReports' ? toAndroidReportStatus(status) : status,
       priority,
       updatedAt: SERVER_TIMESTAMP,
     };
 
     if (internalNotes !== undefined) {
-      updatePayload.internalNotes = internalNotes;
+      if (collectionName === 'supportReports') {
+        updatePayload.adminNote = internalNotes;
+      } else {
+        updatePayload.internalNotes = internalNotes;
+      }
     }
     if (nextAssignedUid !== undefined) {
       updatePayload.assignedToUid = nextAssignedUid;
@@ -81,15 +96,18 @@ const endpoint = createAdminHandler(async (ctx) => {
       updatePayload.assignedToName = nextAssignedName;
     }
 
-    tx.update('supportCases', caseId, updatePayload);
+    tx.update(collectionName, caseId, updatePayload);
 
     return {
-      previousStatus,
-      status,
-      previousPriority,
-      priority,
-      notesUpdated: internalNotes !== undefined,
-      assignedToUid: nextAssignedUid ?? null,
+      collectionName,
+      metadata: {
+        previousStatus,
+        status,
+        previousPriority,
+        priority,
+        notesUpdated: internalNotes !== undefined,
+        assignedToUid: nextAssignedUid ?? null,
+      },
     };
   });
 
@@ -98,9 +116,9 @@ const endpoint = createAdminHandler(async (ctx) => {
     actorEmail: actor.email,
     actorRole: actor.role,
     action: 'support.case_updated',
-    targetResource: `supportCases/${caseId}`,
+    targetResource: `${auditResult.collectionName}/${caseId}`,
     result: 'success',
-    metadata: auditMeta,
+    metadata: auditResult.metadata,
   });
 
   return { caseId, status, priority };

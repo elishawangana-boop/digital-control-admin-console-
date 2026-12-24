@@ -46,6 +46,7 @@ export const ALLOWED_COLLECTIONS = new Set([
   'admins',
   'adminAuditLogs',
   'supportCases',
+  'supportReports',
   'appConfiguration',
   'notificationHistory',
   'users',
