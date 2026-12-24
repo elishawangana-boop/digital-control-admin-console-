@@ -223,7 +223,7 @@ export function OverviewPage() {
             <EmptyState
               icon={<ScrollText className="h-6 w-6" />}
               title="No recent backend events recorded"
-              description="Live administrative audit events and support updates appear here once the additive Cloud Functions v2 backend is deployed on europe-west2."
+              description="Live administrative audit events and support updates appear here as actions occur in the console."
               action={
                 hasPermission('analytics.view') ? (
                   <SecondaryButton type="button" onClick={() => navigate('/analytics')}>

@@ -180,7 +180,7 @@ export function AdministratorsPage() {
       setFeedback({
         tone: 'success',
         title: 'Support Administrator created',
-        text: 'Provisioned via Cloud Functions v2 without assigning the Android custom admin: true claim.',
+        text: 'Provisioned server-side without assigning the Android custom admin: true claim.',
       });
       await loadAdmins();
     } catch (error) {
@@ -189,7 +189,7 @@ export function AdministratorsPage() {
         title: 'Provisioning failed',
         text:
           error instanceof Error
-            ? `${error.message} (Ensure createSupportAdministrator is deployed on europe-west2.)`
+            ? error.message
             : 'Unable to create Support Administrator.',
       });
     } finally {
@@ -254,7 +254,7 @@ export function AdministratorsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <SectionCard
           title="Add Support Administrator"
-          subtitle="Provisioned exclusively through europe-west2 Cloud Functions v2"
+          subtitle="Ask them to sign in once with Google first, then add their email here"
         >
           <form onSubmit={(e) => void handleCreateSupport(e)} className="space-y-4 text-xs">
             <label className="block space-y-1.5">

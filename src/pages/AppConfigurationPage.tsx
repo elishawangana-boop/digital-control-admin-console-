@@ -113,7 +113,7 @@ export function AppConfigurationPage() {
       setFeedback({
         tone: 'success',
         title: 'Configuration saved',
-        text: 'Server-controlled settings updated via Cloud Functions v2 and logged to adminAuditLogs.',
+        text: 'Server-controlled settings updated and logged to adminAuditLogs.',
       });
       await loadConfig();
     } catch (error) {
@@ -122,7 +122,7 @@ export function AppConfigurationPage() {
         title: 'Save failed',
         text:
           error instanceof Error
-            ? `${error.message} (Ensure updateRemoteConfiguration is deployed on europe-west2.)`
+            ? error.message
             : 'Unable to update remote configuration.',
       });
     } finally {

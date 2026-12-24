@@ -146,7 +146,7 @@ export function SupportCentrePage() {
     } catch (error) {
       setCreateError(
         error instanceof Error
-          ? `${error.message} (Ensure createSupportCase is deployed on europe-west2.)`
+          ? error.message
           : 'Unable to create support case.'
       );
     } finally {
@@ -334,7 +334,7 @@ export function SupportCentrePage() {
           <EmptyState
             icon={<LifeBuoy className="h-6 w-6" />}
             title="No support cases in queue"
-            description="No real support requests are stored yet. Connect the Android support submission flow or log a case manually via the createSupportCase Cloud Function (europe-west2)."
+            description="No real support requests are stored yet. Connect the Android support submission form or log a case manually above."
           />
         ) : (
           <div className="overflow-x-auto">

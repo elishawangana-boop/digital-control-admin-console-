@@ -138,7 +138,7 @@ export function AuditLogsPage() {
           <EmptyState
             icon={<ScrollText className="h-6 w-6" />}
             title="No audit events recorded yet"
-            description="Sensitive actions (admin creation, permission changes, deactivation, configuration updates, notification dispatch) will appear here once written by the europe-west2 Cloud Functions."
+            description="Sensitive actions (admin creation, permission changes, deactivation, configuration updates, moderation, and notifications) appear here automatically as they occur."
           />
         ) : (
           <div className="overflow-x-auto">
