@@ -51,6 +51,7 @@ export const ALLOWED_COLLECTIONS = new Set([
   'users',
   'communityReports',
   'communityPosts',
+  'adminInvites',
 ]);
 
 export const LOGIN_AUDIT_THROTTLE_MS = 15 * 60 * 1000;

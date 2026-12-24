@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '@/src/lib/firebase';
 import type {
+  AdminInvite,
   AdminProfile,
   AppConfiguration,
   AuditLogEntry,
@@ -616,8 +617,33 @@ export async function invokeCreateSupportAdmin(input: {
   email: string;
   displayName: string;
   permissions: PermissionKey[];
-}): Promise<void> {
-  await callAdminEndpoint('createSupportAdministrator', input);
+}): Promise<{ status?: 'active' | 'invited'; inviteId?: string; uid?: string }> {
+  return callAdminEndpoint('createSupportAdministrator', input);
+}
+
+export async function fetchAdminInvites(): Promise<QueryOutcome<AdminInvite[]>> {
+  try {
+    const res = await callAdminEndpoint<{ invites?: AdminInvite[] }>('listAdminInvites', {});
+    const rows = Array.isArray(res.invites) ? res.invites : [];
+    return {
+      data: rows,
+      availability: rows.length > 0 ? 'live' : 'empty',
+      message: rows.length > 0 ? `Loaded ${rows.length} pending invite(s).` : 'No pending invites.',
+      source: 'API /listAdminInvites',
+    };
+  } catch (error) {
+    const classified = classifyError(error);
+    return {
+      data: [],
+      availability: classified.availability,
+      message: classified.message,
+      source: 'API /listAdminInvites',
+    };
+  }
+}
+
+export async function invokeRevokeAdminInvite(input: { inviteId: string }): Promise<void> {
+  await callAdminEndpoint('revokeAdminInvite', input);
 }
 
 export async function invokeUpdateAdminPermissions(input: {

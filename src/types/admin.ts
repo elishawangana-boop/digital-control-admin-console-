@@ -26,6 +26,16 @@ export interface AdminProfile {
   verificationSource: 'callable_function' | 'firestore_registry' | 'preview_shell';
 }
 
+export interface AdminInvite {
+  inviteId: string;
+  email: string;
+  displayName: string;
+  role: 'support';
+  permissions: PermissionKey[];
+  status: 'pending';
+  createdAt: string | null;
+}
+
 export type AuthGateStatus =
   | 'loading'
   | 'signed_out'

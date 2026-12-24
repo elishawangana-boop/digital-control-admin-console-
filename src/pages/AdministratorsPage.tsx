@@ -18,10 +18,12 @@ import {
   ROLE_LABELS,
 } from '@/src/config/constants';
 import {
+  fetchAdminInvites,
   fetchAdministrators,
   invokeCreateSupportAdmin,
   invokeDeactivateAdmin,
   invokeRevokeAdmin,
+  invokeRevokeAdminInvite,
   invokeUpdateAdminPermissions,
   type QueryOutcome,
 } from '@/src/lib/adminApi';
@@ -31,7 +33,7 @@ import {
   validateSupportAdminInput,
 } from '@/src/lib/validation';
 import { formatDateTime, shortenId } from '@/src/lib/utils';
-import type { AdminProfile, PermissionKey } from '@/src/types/admin';
+import type { AdminInvite, AdminProfile, PermissionKey } from '@/src/types/admin';
 
 export function AdministratorsPage() {
   const { isPreviewMode } = useAuth();
@@ -51,6 +53,8 @@ export function AdministratorsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
+  const [invites, setInvites] = useState<AdminInvite[]>([]);
+  const [pendingCancelInvite, setPendingCancelInvite] = useState<AdminInvite | null>(null);
 
   const filteredAdmins = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -84,12 +88,17 @@ export function AdministratorsPage() {
         message: 'Preview mode does not display fabricated administrator accounts.',
         source: 'Firestore /admins',
       });
+      setInvites([]);
       return;
     }
     setLoading(true);
     try {
-      const result = await fetchAdministrators();
+      const [result, inviteRes] = await Promise.all([
+        fetchAdministrators(),
+        fetchAdminInvites(),
+      ]);
       setOutcome(result);
+      setInvites(inviteRes.data);
     } finally {
       setLoading(false);
     }
@@ -169,7 +178,7 @@ export function AdministratorsPage() {
     setBusy(true);
     setFeedback(null);
     try {
-      await invokeCreateSupportAdmin({
+      const res = await invokeCreateSupportAdmin({
         email: email.trim().toLowerCase(),
         displayName: displayName.trim(),
         permissions: sanitizeSupportPermissions(selectedPerms),
@@ -177,11 +186,19 @@ export function AdministratorsPage() {
       setEmail('');
       setDisplayName('');
       setSelectedPerms(DEFAULT_SUPPORT_PERMISSIONS);
-      setFeedback({
-        tone: 'success',
-        title: 'Support Administrator created',
-        text: 'Provisioned server-side without assigning the Android custom admin: true claim.',
-      });
+      if (res.status === 'invited') {
+        setFeedback({
+          tone: 'success',
+          title: 'Support invite saved',
+          text: 'They have not signed in yet, so a pending invite was created. The moment they sign in once with Google, their Support access activates automatically.',
+        });
+      } else {
+        setFeedback({
+          tone: 'success',
+          title: 'Support Administrator created',
+          text: 'Provisioned immediately without assigning the Android custom admin: true claim.',
+        });
+      }
       await loadAdmins();
     } catch (error) {
       setFeedback({
@@ -234,6 +251,31 @@ export function AdministratorsPage() {
     }
   };
 
+  const handleCancelInvite = async () => {
+    if (!pendingCancelInvite) return;
+    const target = pendingCancelInvite;
+    setPendingCancelInvite(null);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await invokeRevokeAdminInvite({ inviteId: target.inviteId });
+      setFeedback({
+        tone: 'success',
+        title: 'Invite cancelled',
+        text: `Pending invite for ${target.email} was cancelled.`,
+      });
+      await loadAdmins();
+    } catch (error) {
+      setFeedback({
+        tone: 'error',
+        title: 'Cancel failed',
+        text: error instanceof Error ? error.message : 'Unable to cancel invite.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -254,7 +296,7 @@ export function AdministratorsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <SectionCard
           title="Add Support Administrator"
-          subtitle="Ask them to sign in once with Google first, then add their email here"
+          subtitle="Works even if they haven't signed in yet — access activates on their first Google sign-in"
         >
           <form onSubmit={(e) => void handleCreateSupport(e)} className="space-y-4 text-xs">
             <label className="block space-y-1.5">
@@ -443,6 +485,46 @@ export function AdministratorsPage() {
         </SectionCard>
       </div>
 
+      {invites.length > 0 && (
+        <SectionCard
+          title="Pending invites"
+          subtitle="Waiting for first Google sign-in — activates automatically with least-privilege Support permissions"
+        >
+          <div className="divide-y divide-[#222738] text-xs">
+            {invites.map((invite) => (
+              <div
+                key={invite.inviteId}
+                className="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[#F1F3F9]">
+                      {invite.displayName}
+                    </span>
+                    <span className="text-[#6F768C]">·</span>
+                    <span className="font-medium text-[#FFAF50]">Pending first sign-in</span>
+                  </div>
+                  <p className="text-[#A5AAB9]">{invite.email}</p>
+                  <p className="text-[11px] text-[#6F768C]">
+                    {invite.permissions.length} Support permission(s)
+                    {invite.createdAt ? ` · Invited ${formatDateTime(invite.createdAt)}` : ''}
+                  </p>
+                </div>
+                {!isPreviewMode && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingCancelInvite(invite)}
+                    className="self-start sm:self-center text-xs font-medium text-[#F56473] hover:underline cursor-pointer"
+                  >
+                    Cancel invite
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      )}
+
       {/* Edit Support Permissions Drawer */}
       {editingAdmin && (
         <div
@@ -550,6 +632,16 @@ export function AdministratorsPage() {
         busy={busy}
         onCancel={() => setPendingAction(null)}
         onConfirm={() => void handleConfirmAction()}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingCancelInvite)}
+        title="Cancel pending invite?"
+        description={`Cancel the pending Support Administrator invite for ${pendingCancelInvite?.displayName ?? ''} (${pendingCancelInvite?.email ?? ''})? They will not gain access when they sign in.`}
+        confirmLabel="Cancel invite"
+        destructive
+        busy={busy}
+        onCancel={() => setPendingCancelInvite(null)}
+        onConfirm={() => void handleCancelInvite()}
       />
     </div>
   );

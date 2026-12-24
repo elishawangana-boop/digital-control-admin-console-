@@ -873,4 +873,33 @@ test('FCM push delivery, community moderation, support ticket, and public config
   assert.match(guide, /roles\/firebasecloudmessaging\.admin/);
 });
 
+test('Support Administrator pre-invites enforce least privilege, email verification, and Owner-only management', () => {
+  const createSupport = fs.readFileSync(path.resolve('functions/api/createSupportAdministrator.ts'), 'utf8');
+  const getProfile = fs.readFileSync(path.resolve('functions/api/getAdminProfile.ts'), 'utf8');
+  const listInvites = fs.readFileSync(path.resolve('functions/api/listAdminInvites.ts'), 'utf8');
+  const revokeInvite = fs.readFileSync(path.resolve('functions/api/revokeAdminInvite.ts'), 'utf8');
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+
+  assert.match(types, /'adminInvites'/);
+  assert.match(createSupport, /admin\.support_invited/);
+  assert.match(createSupport, /role: 'support'/);
+  assert.match(createSupport, /requireSupportPermissions\(ctx\.payload\.permissions\)/);
+
+  // Auto-claim strictly requires verified email, pending support invite, no overwrite, and SUPPORT_ALLOWED_PERMISSIONS re-filter
+  assert.match(getProfile, /ctx\.token\.emailVerified/);
+  assert.match(getProfile, /existingAdmin\.exists/);
+  assert.match(getProfile, /invite\.status !== 'pending'/);
+  assert.match(getProfile, /invite\.role !== 'support'/);
+  assert.match(getProfile, /SUPPORT_ALLOWED_PERMISSIONS\.has/);
+  assert.match(getProfile, /tx\.create\('admins', ctx\.token\.uid/);
+  assert.match(getProfile, /admin\.support_invite_accepted/);
+
+  // Invite management is strictly Owner-only
+  assert.match(listInvites, /requireActiveAdmin\(ctx, 'administrators\.manage'\)/);
+  assert.match(listInvites, /requireOwner\(actor\)/);
+  assert.match(revokeInvite, /requireActiveAdmin\(ctx, 'administrators\.manage'\)/);
+  assert.match(revokeInvite, /requireOwner\(actor\)/);
+  assert.match(revokeInvite, /admin\.support_invite_revoked/);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);
