@@ -1,4 +1,4 @@
-export const ANNOUNCEMENT_TOPIC = 'digital_control_all';
+export const ANNOUNCEMENT_TOPIC = 'community_announcements';
 
 export interface FcmDispatchResult {
   status: 'sent' | 'partial' | 'failed' | 'queued';

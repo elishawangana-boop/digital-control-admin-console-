@@ -52,6 +52,7 @@ export const ALLOWED_COLLECTIONS = new Set([
   'users',
   'communityReports',
   'communityPosts',
+  'communityAnnouncements',
   'adminInvites',
 ]);
 

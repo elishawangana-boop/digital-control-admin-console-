@@ -248,6 +248,48 @@ export class FirestoreRestClient {
     });
   }
 
+  async listSubcollection(
+    collection: string,
+    docId: string,
+    subCollection: string,
+    maxRows = 25
+  ): Promise<FirestoreDocSnapshot[]> {
+    if (!ALLOWED_COLLECTIONS.has(collection)) {
+      throw new ApiError('invalid-argument', `Disallowed collection "${collection}".`);
+    }
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(docId) || !/^[a-zA-Z0-9_]{1,64}$/.test(subCollection)) {
+      throw new ApiError('invalid-argument', 'Invalid subcollection path.');
+    }
+    const pageSize = Math.max(1, Math.min(100, Math.floor(maxRows)));
+    const url = `${this.baseUrl}/${collection}/${encodeURIComponent(docId)}/${subCollection}?pageSize=${pageSize}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+      },
+    });
+
+    if (res.status === 404) {
+      return [];
+    }
+    if (!res.ok) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      throw new ApiError('internal', err.message || 'Firestore subcollection list query failed.');
+    }
+
+    const body = (await res.json()) as { documents?: RawFirestoreDocument[] };
+    const docs = Array.isArray(body.documents) ? body.documents : [];
+    return docs.map((raw) => {
+      const parts = raw.name.split('/');
+      const id = parts[parts.length - 1] || '';
+      return {
+        exists: true,
+        id,
+        data: decodeFields(raw.fields),
+      };
+    });
+  }
+
   async queryByEquals(
     collection: string,
     fieldPath: string,

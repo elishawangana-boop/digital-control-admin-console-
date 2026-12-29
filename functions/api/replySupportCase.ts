@@ -13,23 +13,8 @@ import {
   toAndroidReportStatus,
   type SupportCollectionName,
 } from '../../cloudflare-lib/supportCollections';
+import { extractAllUserFcmTokens } from '../../cloudflare-lib/userTokens';
 import { ApiError, PROJECT_ID, VALID_STATUSES } from '../../cloudflare-lib/types';
-
-function extractUserTokens(data: Record<string, unknown> | null): string[] {
-  if (!data) return [];
-  const tokens: string[] = [];
-  if (typeof data.fcmToken === 'string' && data.fcmToken.trim()) {
-    tokens.push(data.fcmToken.trim());
-  }
-  if (Array.isArray(data.fcmTokens)) {
-    for (const item of data.fcmTokens) {
-      if (typeof item === 'string' && item.trim()) {
-        tokens.push(item.trim());
-      }
-    }
-  }
-  return tokens;
-}
 
 /**
  * Appends an authorized admin reply to a support case in /supportCases or Android
@@ -140,7 +125,7 @@ const endpoint = createAdminHandler(async (ctx) => {
   if (result.userId) {
     try {
       const userSnap = await ctx.db.get('users', result.userId);
-      const tokens = extractUserTokens(userSnap.data);
+      const tokens = await extractAllUserFcmTokens(ctx.db, result.userId, userSnap.data);
       if (tokens.length > 0) {
         const dispatch = await sendDeviceTokenAnnouncement({
           projectId: PROJECT_ID,

@@ -832,10 +832,11 @@ test('FCM push delivery, community moderation, support ticket, and public config
   // FCM scope & honest fallback (never fakes sent on 403 or missing tokens)
   assert.match(gauth, /https:\/\/www\.googleapis\.com\/auth\/firebase\.messaging/);
   assert.match(fcm, /fcm\.googleapis\.com\/v1\/projects\//);
-  assert.match(fcm, /ANNOUNCEMENT_TOPIC = 'digital_control_all'/);
+  assert.match(fcm, /ANNOUNCEMENT_TOPIC = 'community_announcements'/);
   assert.match(fcm, /PERMISSION_DENIED/);
   assert.match(fcm, /status: 'queued'/);
-  assert.match(notify, /sendTopicAnnouncement/);
+  assert.match(notify, /communityAnnouncements/);
+  assert.equal(/sendTopicAnnouncement/.test(notify), false, 'must rely on onCommunityAnnouncementCreated to avoid duplicate topic sends');
   assert.match(notify, /sendDeviceTokenAnnouncement/);
   assert.match(notify, /deliveryNote/);
 
@@ -868,7 +869,8 @@ test('FCM push delivery, community moderation, support ticket, and public config
 
   // Android integration guide documents all 4 integrations cleanly
   assert.match(guide, /\/api\/getPublicConfig/);
-  assert.match(guide, /digital_control_all/);
+  assert.match(guide, /community_announcements/);
+  assert.match(guide, /communityAnnouncements/);
   assert.match(guide, /\/api\/submitSupportTicket/);
   assert.match(guide, /roles\/firebasecloudmessaging\.admin/);
 });
@@ -1035,6 +1037,42 @@ test('AI Support Draft Assistant keeps Gemini server-side, enforces RBAC, and pr
   assert.equal(/@google\/genai/.test(drawer), false);
   assert.equal(/@google\/genai/.test(page), false);
   assert.equal(/PRIVATE KEY|@gmail\.com/i.test(draft), false);
+});
+
+test('communityAnnouncements broadcasts write exact 4 fields and direct/reply pushes read fcmTokens subcollection', () => {
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+  const fcm = fs.readFileSync(path.resolve('cloudflare-lib/fcm.ts'), 'utf8');
+  const fsRest = fs.readFileSync(path.resolve('cloudflare-lib/firestoreRest.ts'), 'utf8');
+  const userTokens = fs.readFileSync(path.resolve('cloudflare-lib/userTokens.ts'), 'utf8');
+  const notify = fs.readFileSync(path.resolve('functions/api/sendAdminNotification.ts'), 'utf8');
+  const replyCase = fs.readFileSync(path.resolve('functions/api/replySupportCase.ts'), 'utf8');
+  const page = fs.readFileSync(path.resolve('src/pages/NotificationsPage.tsx'), 'utf8');
+
+  assert.match(types, /'communityAnnouncements'/);
+  assert.match(fcm, /ANNOUNCEMENT_TOPIC = 'community_announcements'/);
+
+  // Strict allowlist and path validation on listSubcollection
+  assert.match(fsRest, /async listSubcollection\(/);
+  assert.match(fsRest, /if \(!ALLOWED_COLLECTIONS\.has\(collection\)\)/);
+  assert.match(fsRest, /\/users\/|ALLOWED_COLLECTIONS\.has\(collection\)/);
+  assert.match(userTokens, /listSubcollection\('users', userId, 'fcmTokens'/);
+  assert.match(userTokens, /if \(data\.enabled === false\) continue;/);
+
+  // Exact 4-field document inside communityAnnouncements create call
+  const createMatch = notify.match(/ctx\.db\.create\('communityAnnouncements',\s*notificationId,\s*\{([\s\S]*?)\}\);/);
+  assert.ok(createMatch, 'sendAdminNotification must write to communityAnnouncements');
+  const createKeys = [...createMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*(?::|,)/gm)].map((m) => m[1]);
+  assert.deepEqual(createKeys, ['title', 'body', 'createdBy', 'createdAt']);
+
+  // Broadcast bounds (80/400) and private specific_user isolation
+  assert.match(notify, /isBroadcast \? 80 : 120/);
+  assert.match(notify, /isBroadcast \? 400 : 1000/);
+  assert.match(notify, /if \(isBroadcast\)[\s\S]*?communityAnnouncements[\s\S]*?\} else \{[\s\S]*?extractAllUserFcmTokens/);
+  assert.match(replyCase, /extractAllUserFcmTokens/);
+
+  // Composer enforces matching 80/400 limits for broadcasts
+  assert.match(page, /80/);
+  assert.match(page, /400/);
 });
 
 console.log(`\nAll ${passed} security & validation tests passed.`);

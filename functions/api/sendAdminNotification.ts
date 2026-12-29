@@ -8,45 +8,32 @@ import {
   writeAuditLog,
 } from '../../cloudflare-lib/adminCore';
 import { sha256Hex } from '../../cloudflare-lib/crypto';
-import {
-  sendDeviceTokenAnnouncement,
-  sendTopicAnnouncement,
-} from '../../cloudflare-lib/fcm';
+import { sendDeviceTokenAnnouncement, type FcmDispatchResult } from '../../cloudflare-lib/fcm';
 import { SERVER_TIMESTAMP } from '../../cloudflare-lib/firestoreRest';
+import { extractAllUserFcmTokens } from '../../cloudflare-lib/userTokens';
 import { ApiError, PROJECT_ID, VALID_AUDIENCES } from '../../cloudflare-lib/types';
 
-function extractUserTokens(data: Record<string, unknown> | null): string[] {
-  if (!data) return [];
-  const collected: string[] = [];
-  if (typeof data.fcmToken === 'string' && data.fcmToken.trim()) {
-    collected.push(data.fcmToken.trim());
-  }
-  if (Array.isArray(data.fcmTokens)) {
-    for (const item of data.fcmTokens) {
-      if (typeof item === 'string' && item.trim()) {
-        collected.push(item.trim());
-      }
-    }
-  }
-  return collected;
-}
-
 /**
- * 9. Owner-only notification dispatch endpoint with atomic duplicate suppression
- * and real FCM HTTP v1 delivery. Never replaces the four preserved Android
- * community notification triggers.
+ * 9. Owner-only notification dispatch endpoint with atomic duplicate suppression.
+ * - Broadcasts (`all_users` / `active_users`) publish the exact 4-field document to
+ *   `/communityAnnouncements/{notificationId}` so it appears in the Android app's pinned
+ *   Official Announcements card AND triggers the untouched `onCommunityAnnouncementCreated`
+ *   Cloud Function (which delivers FCM to topic `community_announcements` with no duplicate send).
+ * - Direct messages (`specific_user`) stay private (never posted to `communityAnnouncements`)
+ *   and push via FCM HTTP v1 to `/users/{uid}/fcmTokens`.
  */
 const endpoint = createAdminHandler(async (ctx) => {
   const { admin: actor } = await requireActiveAdmin(ctx, 'notifications.manage');
   requireOwner(actor);
 
-  const title = requireString(ctx.payload.title, 'title', 1, 120);
-  const body = requireString(ctx.payload.body, 'body', 1, 1000);
   const audience = requireString(ctx.payload.audience, 'audience', 1, 32);
-
   if (!VALID_AUDIENCES.has(audience)) {
     throw new ApiError('invalid-argument', 'Invalid audience.');
   }
+
+  const isBroadcast = audience !== 'specific_user';
+  const title = requireString(ctx.payload.title, 'title', 1, isBroadcast ? 80 : 120);
+  const body = requireString(ctx.payload.body, 'body', 1, isBroadcast ? 400 : 1000);
 
   let targetUserId: string | undefined;
   if (audience === 'specific_user') {
@@ -87,27 +74,37 @@ const endpoint = createAdminHandler(async (ctx) => {
     throw error;
   }
 
-  const dispatch =
-    audience === 'specific_user' && targetUserId
-      ? await (async () => {
-          const userSnap = await ctx.db.get('users', targetUserId);
-          const tokens = extractUserTokens(userSnap.data);
-          return sendDeviceTokenAnnouncement({
-            projectId: PROJECT_ID,
-            accessToken: ctx.accessToken,
-            tokens,
-            title,
-            body,
-            notificationId,
-          });
-        })()
-      : await sendTopicAnnouncement({
-          projectId: PROJECT_ID,
-          accessToken: ctx.accessToken,
-          title,
-          body,
-          notificationId,
-        });
+  let dispatch: FcmDispatchResult;
+
+  if (isBroadcast) {
+    // Write strictly the 4 fields expected by Android app & communityAnnouncements rules.
+    await ctx.db.create('communityAnnouncements', notificationId, {
+      title,
+      body,
+      createdBy: actor.uid,
+      createdAt: SERVER_TIMESTAMP,
+    });
+
+    dispatch = {
+      status: 'sent',
+      targetCount: 1,
+      successCount: 1,
+      failureCount: 0,
+      deliveryNote:
+        'Published to Official Announcements in the Android Community feed. The existing onCommunityAnnouncementCreated trigger pushes it to devices subscribed to "community_announcements".',
+    };
+  } else {
+    const userSnap = await ctx.db.get('users', targetUserId!);
+    const tokens = await extractAllUserFcmTokens(ctx.db, targetUserId!, userSnap.data);
+    dispatch = await sendDeviceTokenAnnouncement({
+      projectId: PROJECT_ID,
+      accessToken: ctx.accessToken,
+      tokens,
+      title,
+      body,
+      notificationId,
+    });
+  }
 
   await ctx.db.update('notificationHistory', notificationId, {
     status: dispatch.status,
@@ -125,11 +122,14 @@ const endpoint = createAdminHandler(async (ctx) => {
     actorEmail: actor.email,
     actorRole: actor.role,
     action: `notification.${dispatch.status}`,
-    targetResource: `notificationHistory/${notificationId}`,
+    targetResource: isBroadcast
+      ? `communityAnnouncements/${notificationId}`
+      : `notificationHistory/${notificationId}`,
     result: dispatch.status === 'failed' ? 'failure' : 'success',
     metadata: {
       audience,
       ...(targetUserId ? { targetUserId } : {}),
+      publishedToCommunity: isBroadcast,
       targetCount: dispatch.targetCount,
       successCount: dispatch.successCount,
       failureCount: dispatch.failureCount,

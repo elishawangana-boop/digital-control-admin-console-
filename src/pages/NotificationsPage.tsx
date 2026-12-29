@@ -152,14 +152,19 @@ export function NotificationsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <SectionCard
           title="Compose announcement"
-          subtitle="Owner-only · Dispatches via FCM HTTP v1 (falls back to queued if IAM role is pending)"
+          subtitle="Owner-only · Broadcasts appear in Official Announcements inside the Community tab & push to phones"
         >
           <div className="space-y-4 text-xs">
             <label className="block space-y-1.5">
-              <span className="font-medium text-[#A5AAB9]">Title</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#A5AAB9]">Title</span>
+                <span className="font-mono text-[10px] text-[#6F768C] tabular-nums">
+                  {title.length} / {audience === 'specific_user' ? 120 : 80}
+                </span>
+              </div>
               <input
                 type="text"
-                maxLength={120}
+                maxLength={audience === 'specific_user' ? 120 : 80}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Announcement headline"
@@ -168,10 +173,15 @@ export function NotificationsPage() {
             </label>
 
             <label className="block space-y-1.5">
-              <span className="font-medium text-[#A5AAB9]">Message</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#A5AAB9]">Message</span>
+                <span className="font-mono text-[10px] text-[#6F768C] tabular-nums">
+                  {body.length} / {audience === 'specific_user' ? 1000 : 400}
+                </span>
+              </div>
               <textarea
                 rows={4}
-                maxLength={1000}
+                maxLength={audience === 'specific_user' ? 1000 : 400}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 placeholder="Write a concise, helpful message for Digital Control users…"

@@ -102,43 +102,38 @@ Call `RemoteConfigClient.fetchConfig()` when the app opens:
 
 ---
 
-## 3. Subscribe Phones to Admin Announcements (FCM)
+## 3. Admin Announcements & FCM Push Setup
 
-For **All users** / **Recently active users** announcements, the backend pushes to the FCM topic:
+For **All users** / **Recently active users** broadcasts, the Admin Console publishes strictly the 4 fields (`title` 1–80 chars, `body` 1–400 chars, `createdBy`, `createdAt`) to the top-level collection:
 
 ```
-digital_control_all
+communityAnnouncements/{notificationId}
 ```
 
-For **Specific user** announcements, the backend looks up `fcmToken` (string) or `fcmTokens` (string array) on `/users/{uid}`.
+- The Android app listens to `communityAnnouncements` ordered by `createdAt` descending and renders up to the **3 newest** items in the pinned **Official Announcements** card at the top of the Community Support feed.
+- Writing to `communityAnnouncements` automatically triggers the existing **`onCommunityAnnouncementCreated`** Cloud Function, which delivers a data-only FCM message to topic:
 
-### Copy-Paste Kotlin Setup (call after sign-in / app start)
-
-```kotlin
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
-import com.google.firebase.messaging.FirebaseMessaging
-
-fun registerForAdminAnnouncements() {
-    // 1. Subscribe to broadcast announcements
-    FirebaseMessaging.getInstance()
-        .subscribeToTopic("digital_control_all")
-
-    // 2. Save this device's FCM token so single-user announcements work too
-    val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-    FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-        FirebaseFirestore.getInstance(
-            "ai-studio-android-digitalc-8d80bff7-a541-4ef4-a64b-35fcd5a02b98"
-        )
-            .collection("users")
-            .document(uid)
-            .set(mapOf("fcmToken" to token), SetOptions.merge())
-    }
-}
+```
+community_announcements
 ```
 
-Also call `registerForAdminAnnouncements()` from your `FirebaseMessagingService.onNewToken(token)` override whenever Firebase refreshes the token.
+No duplicate topic send is performed by the Admin Console.
+
+For **Specific user** messages and **Support Centre replies**, the backend keeps the message private (never written to `communityAnnouncements`) and sends FCM HTTP v1 pushes to active device tokens stored in:
+
+```
+/users/{uid}/fcmTokens/{tokenSha256Hash}
+```
+
+(skipping any token doc with `enabled == false`), with fallback support for legacy top-level `fcmToken` / `fcmTokens` fields on `/users/{uid}`.
+
+### Android Registration Summary
+
+1. Subscribe devices to `community_announcements` after `POST_NOTIFICATIONS` permission is granted (Android 13+):
+   ```kotlin
+   FirebaseMessaging.getInstance().subscribeToTopic("community_announcements")
+   ```
+2. Save each device token under `/users/{uid}/fcmTokens/{tokenSha256Hash}` with `{ token, platform: "ANDROID", appVersion, enabled: true, createdAt, updatedAt }` and refresh it in `onNewToken`.
 
 ---
 
