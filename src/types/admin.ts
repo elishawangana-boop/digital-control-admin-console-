@@ -92,6 +92,18 @@ export interface SupportCase {
   updatedAt: string | null;
 }
 
+export type AssistantTone = 'friendly' | 'professional' | 'concise';
+
+export interface SupportAssistantConfig {
+  enabled: boolean;
+  tone: AssistantTone;
+  knowledgeBase: string;
+  escalationRules: string;
+  signature: string;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
 export type ServiceHealthStatus = 'operational' | 'warning' | 'error' | 'not_configured' | 'unknown';
 
 export interface DiagnosticCheck {

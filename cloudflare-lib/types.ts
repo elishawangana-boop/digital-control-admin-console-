@@ -65,6 +65,7 @@ export interface CloudflareEnv {
   FIREBASE_PROJECT_ID?: string;
   FIRESTORE_DATABASE_ID?: string;
   ALLOWED_ORIGINS?: string;
+  GEMINI_API_KEY?: string;
 }
 
 export interface PagesFunctionContext {

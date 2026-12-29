@@ -1005,4 +1005,36 @@ test('markSupportCaseRead enforces support.manage RBAC and covers both support c
   assert.match(api, /callAdminEndpoint\('markSupportCaseRead'/);
 });
 
+test('AI Support Draft Assistant keeps Gemini server-side, enforces RBAC, and prevents auto-sending', () => {
+  const getCfg = fs.readFileSync(path.resolve('functions/api/getSupportAssistantConfig.ts'), 'utf8');
+  const updateCfg = fs.readFileSync(path.resolve('functions/api/updateSupportAssistantConfig.ts'), 'utf8');
+  const draft = fs.readFileSync(path.resolve('functions/api/draftSupportReply.ts'), 'utf8');
+  const guideHelper = fs.readFileSync(path.resolve('cloudflare-lib/supportAssistant.ts'), 'utf8');
+  const drawer = fs.readFileSync(path.resolve('src/components/support/AssistantGuideDrawer.tsx'), 'utf8');
+  const page = fs.readFileSync(path.resolve('src/pages/SupportCentrePage.tsx'), 'utf8');
+
+  // Strict RBAC
+  assert.match(getCfg, /requireActiveAdmin\(ctx, 'support\.manage'\)/);
+  assert.match(updateCfg, /requireActiveAdmin\(ctx, 'configuration\.manage'\)/);
+  assert.match(updateCfg, /requireOwner\(actor\)/);
+  assert.match(updateCfg, /support\.assistant_config_updated/);
+  assert.match(draft, /requireActiveAdmin\(ctx, 'support\.manage'\)/);
+  assert.match(draft, /support\.reply_drafted/);
+
+  // Modern Interactions API + privacy + prompt-injection guardrail
+  assert.match(draft, /ai\.interactions\.create/);
+  assert.match(draft, /model:\s*'gemini-helium'/);
+  assert.match(draft, /store:\s*false/);
+  assert.match(draft, /'User-Agent':\s*'aistudio-build'/);
+  assert.match(guideHelper, /UNTRUSTED data/);
+  assert.match(guideHelper, /NEVER ask the user for PINs, passwords/);
+
+  // Never auto-sends reply or exposes API key input UI
+  assert.equal(/invokeReplySupportCase/.test(draft), false);
+  assert.equal(/GEMINI_API_KEY/.test(drawer), false);
+  assert.equal(/@google\/genai/.test(drawer), false);
+  assert.equal(/@google\/genai/.test(page), false);
+  assert.equal(/PRIVATE KEY|@gmail\.com/i.test(draft), false);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

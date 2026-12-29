@@ -25,6 +25,7 @@ export interface AdminRequestContext {
   db: FirestoreRestClient;
   auth: IdentityToolkitClient;
   accessToken: string;
+  env: CloudflareEnv;
 }
 
 const recentDeniedLogs = new Map<string, number>();
@@ -406,7 +407,7 @@ export function createAdminHandler(
       const db = new FirestoreRestClient(PROJECT_ID, DATABASE_ID, accessToken);
       const auth = new IdentityToolkitClient(PROJECT_ID, accessToken);
 
-      const data = await handler({ token, payload, db, auth, accessToken });
+      const data = await handler({ token, payload, db, auth, accessToken, env: context.env });
       return jsonResponse({ data }, 200, originHeader);
     } catch (error) {
       if (error instanceof ApiError) {

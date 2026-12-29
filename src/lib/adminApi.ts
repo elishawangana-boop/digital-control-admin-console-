@@ -11,11 +11,13 @@ import type {
   AdminInvite,
   AdminProfile,
   AppConfiguration,
+  AssistantTone,
   AuditLogEntry,
   CommunityReportSummary,
   ManagedUser,
   NotificationRecord,
   PermissionKey,
+  SupportAssistantConfig,
   SupportCase,
   SupportPriority,
   SupportReply,
@@ -675,4 +677,37 @@ export async function invokeUpdateRemoteConfiguration(
   input: Omit<AppConfiguration, 'key' | 'updatedAt' | 'updatedBy'>
 ): Promise<void> {
   await callAdminEndpoint('updateRemoteConfiguration', { key: 'global', ...input });
+}
+
+export async function fetchSupportAssistantConfig(): Promise<{
+  config: SupportAssistantConfig;
+  isDefault: boolean;
+  aiConfigured: boolean;
+}> {
+  return callAdminEndpoint('getSupportAssistantConfig', {});
+}
+
+export async function invokeUpdateSupportAssistantConfig(input: {
+  enabled: boolean;
+  tone: AssistantTone;
+  knowledgeBase: string;
+  escalationRules: string;
+  signature: string;
+}): Promise<{ config: SupportAssistantConfig }> {
+  return callAdminEndpoint('updateSupportAssistantConfig', input);
+}
+
+export async function invokeDraftSupportReply(input: {
+  caseId: string;
+  adminHint?: string;
+  tone?: AssistantTone;
+}): Promise<{
+  caseId: string;
+  draftReply: string;
+  suggestedStatus: 'waiting_user' | 'in_progress' | 'resolved';
+  needsHumanFollowUp: boolean;
+  reason: string;
+  tone: AssistantTone;
+}> {
+  return callAdminEndpoint('draftSupportReply', input);
 }

@@ -18,8 +18,10 @@ import {
   Search,
   Send,
   Smartphone,
+  Sparkles,
   X,
 } from 'lucide-react';
+import { AssistantGuideDrawer } from '@/src/components/support/AssistantGuideDrawer';
 import {
   ConfirmDialog,
   EmptyState,
@@ -33,8 +35,10 @@ import {
 } from '@/src/components/ui/Primitives';
 import { useAuth } from '@/src/context/AuthContext';
 import {
+  fetchSupportAssistantConfig,
   fetchSupportCases,
   invokeCreateSupportCase,
+  invokeDraftSupportReply,
   invokeMarkSupportCaseRead,
   invokeReplySupportCase,
   updateSupportCaseRecord,
@@ -46,7 +50,13 @@ import {
   validateSupportCaseInput,
 } from '@/src/lib/validation';
 import { downloadCsv, formatDateTime, shortenId } from '@/src/lib/utils';
-import type { SupportCase, SupportPriority, SupportStatus } from '@/src/types/admin';
+import type {
+  AssistantTone,
+  SupportAssistantConfig,
+  SupportCase,
+  SupportPriority,
+  SupportStatus,
+} from '@/src/types/admin';
 
 type QueueTab =
   | 'all'
@@ -167,6 +177,18 @@ export function SupportCentrePage() {
     text: string;
   } | null>(null);
 
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantConfig, setAssistantConfig] = useState<SupportAssistantConfig | null>(null);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [draftHint, setDraftHint] = useState('');
+  const [draftTone, setDraftTone] = useState<AssistantTone>('friendly');
+  const [draftingAi, setDraftingAi] = useState(false);
+  const [draftNotice, setDraftNotice] = useState<{
+    tone: 'info' | 'warning' | 'error';
+    title: string;
+    text: string;
+  } | null>(null);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [newUserId, setNewUserId] = useState(initialQuery);
   const [newUserEmail, setNewUserEmail] = useState('');
@@ -226,6 +248,22 @@ export function SupportCentrePage() {
   useEffect(() => {
     void loadCases();
   }, [loadCases]);
+
+  const loadAssistantConfig = useCallback(async () => {
+    if (isPreviewMode) return;
+    try {
+      const res = await fetchSupportAssistantConfig();
+      setAssistantConfig(res.config);
+      setDraftTone(res.config.tone);
+      setAiConfigured(res.aiConfigured);
+    } catch {
+      setAiConfigured(null);
+    }
+  }, [isPreviewMode]);
+
+  useEffect(() => {
+    void loadAssistantConfig();
+  }, [loadAssistantConfig]);
 
   const patchLocalCase = useCallback((caseId: string, patch: Partial<SupportCase>) => {
     setOutcome((prev) => {
@@ -294,9 +332,40 @@ export function SupportCentrePage() {
       item.status === 'open' || item.status === 'in_progress' ? 'waiting_user' : item.status
     );
     setReplyFeedback(null);
+    setDraftHint('');
+    setDraftNotice(null);
 
     if (!item.readAt && !isPreviewMode) {
       void toggleReadState(item, true, { silent: true });
+    }
+  };
+
+  const handleDraftWithAi = async () => {
+    if (!selected || isPreviewMode) return;
+    setDraftingAi(true);
+    setDraftNotice(null);
+    setReplyFeedback(null);
+    try {
+      const res = await invokeDraftSupportReply({
+        caseId: selected.caseId,
+        tone: draftTone,
+        ...(draftHint.trim() ? { adminHint: draftHint.trim() } : {}),
+      });
+      setReplyText(res.draftReply);
+      setReplyStatus(res.suggestedStatus);
+      setDraftNotice({
+        tone: res.needsHumanFollowUp ? 'warning' : 'info',
+        title: res.needsHumanFollowUp ? 'Draft ready — review carefully' : 'AI draft ready to review',
+        text: `${res.reason} Edit anything you like before clicking Send reply.`,
+      });
+    } catch (error) {
+      setDraftNotice({
+        tone: 'error',
+        title: 'Unable to draft reply',
+        text: error instanceof Error ? error.message : 'Unable to generate an AI reply draft.',
+      });
+    } finally {
+      setDraftingAi(false);
     }
   };
 
@@ -667,6 +736,17 @@ export function SupportCentrePage() {
         description="Triage unread reports, track which requests have been replied to, and keep resolved or closed cases neatly separated."
         actions={
           <>
+            <SecondaryButton
+              type="button"
+              onClick={() => {
+                if (!assistantConfig) void loadAssistantConfig();
+                setAssistantOpen(true);
+              }}
+              disabled={isPreviewMode}
+            >
+              <Sparkles className="h-4 w-4 text-[#B599FF]" />
+              <span>Assistant guide</span>
+            </SecondaryButton>
             <SecondaryButton type="button" onClick={handleExportCsv} disabled={filtered.length === 0}>
               <Download className="h-4 w-4" />
               <span>Export CSV</span>
@@ -1304,8 +1384,54 @@ export function SupportCentrePage() {
                   </div>
                 )}
 
+                {/* AI Draft Assistant Toolbar */}
+                <div className="space-y-2 rounded-lg border border-[#9164FF]/25 bg-[#9164FF]/[0.06] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#D4C3FF]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#B599FF]" />
+                      Draft Assistant (review before sending)
+                    </span>
+                    <select
+                      aria-label="AI draft tone"
+                      value={draftTone}
+                      onChange={(e) => setDraftTone(e.target.value as AssistantTone)}
+                      className="h-7 rounded-md border border-[#343A55] bg-[#1F2333] px-2 text-[11px] text-[#F1F3F9]"
+                    >
+                      <option value="friendly">Friendly</option>
+                      <option value="professional">Professional</option>
+                      <option value="concise">Concise</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      maxLength={400}
+                      value={draftHint}
+                      onChange={(e) => setDraftHint(e.target.value)}
+                      placeholder="Optional hint (e.g. ask for Android version, mention fix in next update)…"
+                      className="h-9 flex-1 rounded-lg border border-[#272C40] bg-[#1F2333] px-3 text-[11px] text-[#F1F3F9] placeholder-[#6F768C] focus:border-[#9164FF] focus:outline-none"
+                    />
+                    <SecondaryButton
+                      type="button"
+                      onClick={() => void handleDraftWithAi()}
+                      disabled={draftingAi || isPreviewMode || assistantConfig?.enabled === false}
+                      className="h-9 shrink-0 px-3 py-1.5 text-xs border-[#9164FF]/40 bg-[#9164FF]/15 text-[#E5DCFF] hover:bg-[#9164FF]/25"
+                    >
+                      <Sparkles className={draftingAi ? 'h-3.5 w-3.5 animate-pulse' : 'h-3.5 w-3.5'} />
+                      <span>{draftingAi ? 'Drafting…' : 'Draft reply'}</span>
+                    </SecondaryButton>
+                  </div>
+                  {draftNotice && (
+                    <NoticeBanner
+                      tone={draftNotice.tone}
+                      title={draftNotice.title}
+                      message={draftNotice.text}
+                    />
+                  )}
+                </div>
+
                 <textarea
-                  rows={3}
+                  rows={4}
                   maxLength={2000}
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
@@ -1443,6 +1569,18 @@ export function SupportCentrePage() {
           </div>
         </div>
       )}
+
+      <AssistantGuideDrawer
+        open={assistantOpen}
+        config={assistantConfig}
+        aiConfigured={aiConfigured}
+        canEdit={adminProfile?.role === 'owner'}
+        onClose={() => setAssistantOpen(false)}
+        onSaved={(next) => {
+          setAssistantConfig(next);
+          setDraftTone(next.tone);
+        }}
+      />
 
       <ConfirmDialog
         open={confirmCloseOpen}
