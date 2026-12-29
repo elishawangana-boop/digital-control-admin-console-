@@ -131,7 +131,20 @@ export function SupportCentrePage() {
   const [loading, setLoading] = useState(false);
   const [outcome, setOutcome] = useState<QueryOutcome<SupportCase[]> | null>(null);
   const [search, setSearch] = useState(initialQuery);
-  const [activeTab, setActiveTab] = useState<QueueTab>('all');
+  const [activeTab, setActiveTab] = useState<QueueTab>(() => {
+    const param = searchParams.get('tab');
+    const validTabs: QueueTab[] = [
+      'all',
+      'unread',
+      'needs_reply',
+      'in_progress',
+      'replied',
+      'resolved',
+      'closed',
+      'mine',
+    ];
+    return param && validTabs.includes(param as QueueTab) ? (param as QueueTab) : 'all';
+  });
   const [priorityFilter, setPriorityFilter] = useState<'all' | SupportPriority>('all');
   const [sortBy, setSortBy] = useState<SortOption>('smart');
   const [page, setPage] = useState(1);
@@ -169,6 +182,20 @@ export function SupportCentrePage() {
     if (uidParam !== null) {
       setSearch(uidParam);
       setNewUserId(uidParam);
+    }
+    const tabParam = searchParams.get('tab');
+    const validTabs: QueueTab[] = [
+      'all',
+      'unread',
+      'needs_reply',
+      'in_progress',
+      'replied',
+      'resolved',
+      'closed',
+      'mine',
+    ];
+    if (tabParam && validTabs.includes(tabParam as QueueTab)) {
+      setActiveTab(tabParam as QueueTab);
     }
   }, [searchParams]);
 
