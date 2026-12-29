@@ -97,6 +97,15 @@ export function mapSupportDocument(
   const createdAt = toIso(data.createdAt);
   const updatedAt = toIso(data.updatedAt ?? data.createdAt);
 
+  const replies = parseSupportReplies(data.replies);
+  const lastReply = replies.length > 0 ? replies[replies.length - 1] : null;
+  const lastReplyText =
+    typeof data.lastReplyText === 'string' && data.lastReplyText.trim()
+      ? data.lastReplyText.trim()
+      : lastReply?.body;
+  const lastReplyAt = toIso(data.lastReplyAt) ?? lastReply?.createdAt ?? null;
+  const lastReplyRole = lastReply?.senderRole ?? (lastReplyAt || lastReplyText ? 'admin' : undefined);
+
   return {
     caseId: typeof data.caseId === 'string' && data.caseId.trim() ? data.caseId.trim() : id,
     userId,
@@ -114,9 +123,13 @@ export function mapSupportDocument(
     assignedToUid: typeof data.assignedToUid === 'string' ? data.assignedToUid : undefined,
     assignedToName: typeof data.assignedToName === 'string' ? data.assignedToName : undefined,
     internalNotes: notes,
-    replies: parseSupportReplies(data.replies),
-    lastReplyText: typeof data.lastReplyText === 'string' ? data.lastReplyText : undefined,
-    lastReplyAt: toIso(data.lastReplyAt),
+    replies,
+    lastReplyText,
+    lastReplyAt,
+    lastReplyRole,
+    readAt: toIso(data.readAt),
+    readByUid: typeof data.readByUid === 'string' ? data.readByUid : undefined,
+    readByName: typeof data.readByName === 'string' ? data.readByName : undefined,
     createdAt,
     updatedAt,
   };

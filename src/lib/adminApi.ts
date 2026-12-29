@@ -407,10 +407,10 @@ export async function fetchCommunityReports(maxRows = 25): Promise<QueryOutcome<
   }
 }
 
-export async function fetchSupportCases(maxRows = 100): Promise<QueryOutcome<SupportCase[]>> {
-  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
+export async function fetchSupportCases(maxRows = 250): Promise<QueryOutcome<SupportCase[]>> {
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(maxRows)));
   try {
-    const res = await callAdminEndpoint<{ cases?: SupportCase[] }>('listSupportCases', {
+    const res = await callAdminEndpoint<{ cases?: SupportCase[]; totalCount?: number }>('listSupportCases', {
       limit: safeLimit,
     });
     const rows = Array.isArray(res.cases) ? res.cases : [];
@@ -418,7 +418,7 @@ export async function fetchSupportCases(maxRows = 100): Promise<QueryOutcome<Sup
       data: rows,
       availability: rows.length > 0 ? 'live' : 'empty',
       message: rows.length > 0 ? `Loaded ${rows.length} support case(s).` : 'No support cases recorded yet.',
-      source: 'API /listSupportCases',
+      source: 'API /listSupportCases (/supportCases + /supportReports)',
     };
   } catch (error) {
     const classified = classifyError(error);
@@ -429,6 +429,19 @@ export async function fetchSupportCases(maxRows = 100): Promise<QueryOutcome<Sup
       source: 'API /listSupportCases',
     };
   }
+}
+
+export async function invokeMarkSupportCaseRead(input: {
+  caseId: string;
+  read: boolean;
+}): Promise<{
+  caseId?: string;
+  read?: boolean;
+  readAt?: string | null;
+  readByUid?: string | null;
+  readByName?: string | null;
+}> {
+  return callAdminEndpoint('markSupportCaseRead', input);
 }
 
 export async function invokeReplySupportCase(input: {

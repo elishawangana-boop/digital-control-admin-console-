@@ -8,8 +8,8 @@ import { ApiError } from '../../cloudflare-lib/types';
 
 function parseLimit(raw: unknown, fallback = 100): number {
   if (raw === undefined) return fallback;
-  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 200) {
-    throw new ApiError('invalid-argument', 'limit must be an integer between 1 and 200.');
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 500) {
+    throw new ApiError('invalid-argument', 'limit must be an integer between 1 and 500.');
   }
   return raw;
 }

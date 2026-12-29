@@ -105,6 +105,9 @@ const endpoint = createAdminHandler(async (ctx) => {
       assignedToUid: actor.uid,
       assignedToName: actor.displayName,
       updatedAt: SERVER_TIMESTAMP,
+      readAt: SERVER_TIMESTAMP,
+      readByUid: actor.uid,
+      readByName: actor.displayName || actor.email || 'Administrator',
     };
     if (collectionName === 'supportReports') {
       updatePayload.adminNote = message;

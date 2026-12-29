@@ -84,6 +84,10 @@ export interface SupportCase {
   replies?: SupportReply[];
   lastReplyText?: string;
   lastReplyAt?: string | null;
+  lastReplyRole?: 'admin' | 'user';
+  readAt?: string | null;
+  readByUid?: string;
+  readByName?: string;
   createdAt: string | null;
   updatedAt: string | null;
 }

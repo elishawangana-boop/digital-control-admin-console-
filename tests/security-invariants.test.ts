@@ -926,7 +926,7 @@ test('Support ticket listing, admin replies, and user ticket reads preserve RBAC
   assert.match(fsRest, /:runQuery/);
 
   // Frontend reads support cases via API instead of direct Firestore rules query
-  assert.match(api, /callAdminEndpoint<\{ cases\?: SupportCase\[\] \}>\('listSupportCases'/);
+  assert.match(api, /callAdminEndpoint<\{ cases\?: SupportCase\[\](?:; totalCount\?: number)? \}>\('listSupportCases'/);
   assert.match(api, /callAdminEndpoint\('replySupportCase'/);
 });
 
@@ -988,6 +988,21 @@ test('Support Centre API bridges Android supportReports with status/adminNote sy
   assert.match(replyCase, /toAndroidReportStatus\(nextStatus\)/);
   assert.match(updateCase, /previousStatus === 'closed' && actor\.role !== 'owner'/);
   assert.match(replyCase, /previousStatus === 'closed' && actor\.role !== 'owner'/);
+});
+
+test('markSupportCaseRead enforces support.manage RBAC and covers both support collections', () => {
+  const markRead = fs.readFileSync(path.resolve('functions/api/markSupportCaseRead.ts'), 'utf8');
+  const helper = fs.readFileSync(path.resolve('cloudflare-lib/supportCollections.ts'), 'utf8');
+  const api = fs.readFileSync(path.resolve('src/lib/adminApi.ts'), 'utf8');
+
+  assert.match(markRead, /requireActiveAdmin\(ctx, 'support\.manage'\)/);
+  assert.match(markRead, /'supportCases'/);
+  assert.match(markRead, /'supportReports'/);
+  assert.match(markRead, /requireStrictBoolean\(ctx\.payload\.read, 'read'\)/);
+  assert.equal(/PRIVATE KEY|@gmail\.com/i.test(markRead), false);
+  assert.match(helper, /readAt: toIso\(data\.readAt\)/);
+  assert.match(helper, /lastReplyRole/);
+  assert.match(api, /callAdminEndpoint\('markSupportCaseRead'/);
 });
 
 console.log(`\nAll ${passed} security & validation tests passed.`);

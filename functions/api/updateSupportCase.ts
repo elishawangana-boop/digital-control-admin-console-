@@ -80,6 +80,9 @@ const endpoint = createAdminHandler(async (ctx) => {
       status: collectionName === 'supportReports' ? toAndroidReportStatus(status) : status,
       priority,
       updatedAt: SERVER_TIMESTAMP,
+      readAt: SERVER_TIMESTAMP,
+      readByUid: actor.uid,
+      readByName: actor.displayName || actor.email || 'Administrator',
     };
 
     if (internalNotes !== undefined) {
