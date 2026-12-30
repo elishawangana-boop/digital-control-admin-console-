@@ -60,12 +60,52 @@ export interface ManagedUser {
 
 export type SupportStatus = 'open' | 'in_progress' | 'waiting_user' | 'resolved' | 'closed';
 export type SupportPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type SupportReplyKind = 'TEXT' | 'STRICT_OVERRIDE_ISSUED' | 'STRICT_OVERRIDE_REDEEMED';
+export type OverrideStatus = 'ACTIVE' | 'CONSUMED' | 'REVOKED' | 'EXPIRED';
+
+export interface SupportAttachment {
+  id: string;
+  type: 'IMAGE';
+  storageMode: 'FIRESTORE' | 'URL';
+  attachmentPath?: string;
+  downloadUrl?: string;
+  mimeType: string;
+  sizeBytes: number;
+  fileName: string;
+}
+
+export interface SupportAttachmentPayload {
+  attachmentId: string;
+  caseId: string;
+  type: 'IMAGE';
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  dataUrl: string;
+  createdAt: string | null;
+}
+
+export interface ActiveOverrideSummary {
+  overrideId: string;
+  status: OverrideStatus;
+  keyHint: string;
+  expiresAtMillis: number;
+  issuedAtMillis: number;
+  consumedAtMillis?: number | null;
+  consumedVia?: string | null;
+}
 
 export interface SupportReply {
   id: string;
   senderRole: 'admin' | 'user';
   senderName: string;
+  senderId?: string;
   body: string;
+  kind?: SupportReplyKind;
+  attachments?: SupportAttachment[];
+  overrideId?: string;
+  expiresAtMillis?: number;
+  keyHint?: string;
   createdAt: string | null;
 }
 
@@ -81,6 +121,8 @@ export interface SupportCase {
   assignedToUid?: string;
   assignedToName?: string;
   internalNotes?: string;
+  attachments?: SupportAttachment[];
+  activeOverrideSummary?: ActiveOverrideSummary | null;
   replies?: SupportReply[];
   lastReplyText?: string;
   lastReplyAt?: string | null;

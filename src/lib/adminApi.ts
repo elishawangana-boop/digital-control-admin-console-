@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '@/src/lib/firebase';
 import type {
+  ActiveOverrideSummary,
   AdminInvite,
   AdminProfile,
   AppConfiguration,
@@ -18,6 +19,7 @@ import type {
   NotificationRecord,
   PermissionKey,
   SupportAssistantConfig,
+  SupportAttachmentPayload,
   SupportCase,
   SupportPriority,
   SupportReply,
@@ -444,6 +446,72 @@ export async function invokeMarkSupportCaseRead(input: {
   readByName?: string | null;
 }> {
   return callAdminEndpoint('markSupportCaseRead', input);
+}
+
+export async function fetchSupportCase(caseId: string): Promise<SupportCase | null> {
+  const res = await callAdminEndpoint<{ case?: SupportCase | null }>('getSupportCase', { caseId });
+  return res.case ?? null;
+}
+
+const attachmentCache = new Map<string, SupportAttachmentPayload>();
+
+export function parseAttachmentPath(
+  attachmentPath: string
+): { caseId: string; attachmentId: string } | null {
+  const match = /^supportReports\/([a-zA-Z0-9_-]{1,128})\/attachments\/([a-zA-Z0-9_-]{1,128})$/.exec(
+    attachmentPath.trim()
+  );
+  if (!match) return null;
+  return { caseId: match[1], attachmentId: match[2] };
+}
+
+export async function fetchSupportAttachment(params: {
+  caseId: string;
+  attachmentId: string;
+  attachmentPath?: string;
+}): Promise<SupportAttachmentPayload> {
+  const cacheKey =
+    params.attachmentPath?.trim() ||
+    `supportReports/${params.caseId}/attachments/${params.attachmentId}`;
+  const cached = attachmentCache.get(cacheKey);
+  if (cached) return cached;
+
+  const payload = await callAdminEndpoint<SupportAttachmentPayload>('getSupportAttachment', {
+    caseId: params.caseId,
+    attachmentId: params.attachmentId,
+  });
+  attachmentCache.set(cacheKey, payload);
+  return payload;
+}
+
+export async function invokeIssueStrictOverride(input: {
+  caseId: string;
+  reason?: string;
+}): Promise<{
+  caseId: string;
+  overrideId: string;
+  plainKey: string;
+  keyHint: string;
+  issuedAtMillis: number;
+  expiresAtMillis: number;
+  activeOverrideSummary: ActiveOverrideSummary;
+  status: SupportStatus;
+  reply: SupportReply;
+}> {
+  return callAdminEndpoint('issueStrictOverride', input);
+}
+
+export async function invokeRevokeStrictOverride(input: {
+  caseId: string;
+  overrideId?: string;
+  appendReply?: boolean;
+}): Promise<{
+  caseId: string;
+  overrideId: string;
+  activeOverrideSummary: ActiveOverrideSummary;
+  reply?: SupportReply;
+}> {
+  return callAdminEndpoint('revokeStrictOverride', input);
 }
 
 export async function invokeReplySupportCase(input: {

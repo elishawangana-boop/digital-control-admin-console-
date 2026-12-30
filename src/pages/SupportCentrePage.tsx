@@ -8,6 +8,8 @@ import {
   Clock,
   Copy,
   Download,
+  Image as ImageIcon,
+  KeyRound,
   LifeBuoy,
   Lock,
   Mail,
@@ -17,11 +19,14 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   X,
 } from 'lucide-react';
 import { AssistantGuideDrawer } from '@/src/components/support/AssistantGuideDrawer';
+import { StrictOverridePanel } from '@/src/components/support/StrictOverridePanel';
+import { SupportAttachments } from '@/src/components/support/SupportAttachments';
 import {
   ConfirmDialog,
   EmptyState,
@@ -36,6 +41,7 @@ import {
 import { useAuth } from '@/src/context/AuthContext';
 import {
   fetchSupportAssistantConfig,
+  fetchSupportCase,
   fetchSupportCases,
   invokeCreateSupportCase,
   invokeDraftSupportReply,
@@ -275,6 +281,42 @@ export function SupportCentrePage() {
     });
     setSelected((prev) => (prev && prev.caseId === caseId ? { ...prev, ...patch } : prev));
   }, []);
+
+  // Keep the open ticket synced automatically when Android redeems an override or sends a screenshot/reply.
+  const selectedCaseId = selected?.caseId ?? null;
+  useEffect(() => {
+    if (!selectedCaseId || isPreviewMode) return;
+    let cancelled = false;
+    const syncTicket = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const latest = await fetchSupportCase(selectedCaseId);
+        if (cancelled || !latest) return;
+        patchLocalCase(selectedCaseId, {
+          status: latest.status,
+          priority: latest.priority,
+          internalNotes: latest.internalNotes,
+          attachments: latest.attachments,
+          activeOverrideSummary: latest.activeOverrideSummary,
+          replies: latest.replies,
+          lastReplyText: latest.lastReplyText,
+          lastReplyAt: latest.lastReplyAt,
+          lastReplyRole: latest.lastReplyRole,
+          updatedAt: latest.updatedAt,
+        });
+      } catch {
+        // Silent background sync retry on next interval.
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void syncTicket();
+    }, 12000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedCaseId, isPreviewMode, patchLocalCase]);
 
   const toggleReadState = useCallback(
     async (item: SupportCase, read: boolean, options?: { silent?: boolean }) => {
@@ -980,6 +1022,34 @@ export function SupportCentrePage() {
                                 Android
                               </span>
                             )}
+                            {((item.attachments?.length ?? 0) +
+                              (item.replies ?? []).reduce(
+                                (sum, r) => sum + (r.attachments?.length ?? 0),
+                                0
+                              )) > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded bg-[#1F2333] px-1.5 py-0.5 text-[10px] text-[#A5AAB9]">
+                                <ImageIcon className="h-2.5 w-2.5" />
+                                {(item.attachments?.length ?? 0) +
+                                  (item.replies ?? []).reduce(
+                                    (sum, r) => sum + (r.attachments?.length ?? 0),
+                                    0
+                                  )}
+                              </span>
+                            )}
+                            {item.activeOverrideSummary && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  item.activeOverrideSummary.status === 'ACTIVE'
+                                    ? 'bg-[#46D291]/12 text-[#46D291]'
+                                    : item.activeOverrideSummary.status === 'CONSUMED'
+                                      ? 'bg-[#3CCDDC]/12 text-[#3CCDDC]'
+                                      : 'bg-[#1F2333] text-[#80879E]'
+                                }`}
+                              >
+                                <KeyRound className="h-2.5 w-2.5" />
+                                Override {item.activeOverrideSummary.status.toLowerCase()}
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -1340,10 +1410,45 @@ export function SupportCentrePage() {
             <div className="mt-5 space-y-5 text-xs">
               <div>
                 <p className="font-medium text-[#80879E]">Submitted description</p>
-                <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-[#1F2333] p-3.5 leading-relaxed text-[#F1F3F9]">
-                  {selected.description || 'No description provided.'}
-                </p>
+                <div className="mt-1.5 rounded-lg bg-[#1F2333] p-3.5">
+                  <p className="whitespace-pre-wrap leading-relaxed text-[#F1F3F9]">
+                    {selected.description || 'No description provided.'}
+                  </p>
+                  <SupportAttachments caseId={selected.caseId} attachments={selected.attachments} />
+                </div>
               </div>
+
+              <StrictOverridePanel
+                ticket={selected}
+                disabled={isPreviewMode}
+                canModifyClosed={adminProfile?.role === 'owner'}
+                onIssued={(update) => {
+                  setDraftStatus(update.status);
+                  patchLocalCase(selected.caseId, {
+                    status: update.status,
+                    activeOverrideSummary: update.activeOverrideSummary,
+                    lastReplyText: update.reply.body.slice(0, 240),
+                    lastReplyAt: update.reply.createdAt,
+                    lastReplyRole: 'admin',
+                    updatedAt: new Date().toISOString(),
+                    replies: [...(selected.replies ?? []), update.reply],
+                  });
+                }}
+                onRevoked={(update) => {
+                  patchLocalCase(selected.caseId, {
+                    activeOverrideSummary: update.activeOverrideSummary,
+                    updatedAt: new Date().toISOString(),
+                    ...(update.reply
+                      ? {
+                          lastReplyText: update.reply.body.slice(0, 240),
+                          lastReplyAt: update.reply.createdAt,
+                          lastReplyRole: 'admin' as const,
+                          replies: [...(selected.replies ?? []), update.reply],
+                        }
+                      : {}),
+                  });
+                }}
+              />
 
               <div className="space-y-3 rounded-lg border border-[#272C40] bg-[#131624] p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -1354,9 +1459,53 @@ export function SupportCentrePage() {
                 </div>
 
                 {(selected.replies ?? []).length > 0 && (
-                  <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                     {(selected.replies ?? []).map((reply) => {
                       const isAdmin = reply.senderRole !== 'user';
+                      const isOverrideIssued = reply.kind === 'STRICT_OVERRIDE_ISSUED';
+                      const isOverrideRedeemed = reply.kind === 'STRICT_OVERRIDE_REDEEMED';
+
+                      if (isOverrideIssued || isOverrideRedeemed) {
+                        return (
+                          <div
+                            key={reply.id || `${reply.createdAt}-${reply.kind}`}
+                            className={`rounded-lg border p-3 ${
+                              isOverrideRedeemed
+                                ? 'border-[#3CCDDC]/40 bg-[#3CCDDC]/[0.08]'
+                                : 'border-[#FFAF50]/40 bg-[#FFAF50]/[0.08]'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-semibold ${
+                                  isOverrideRedeemed ? 'text-[#3CCDDC]' : 'text-[#FFAF50]'
+                                }`}
+                              >
+                                {isOverrideRedeemed ? (
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                ) : (
+                                  <KeyRound className="h-3.5 w-3.5" />
+                                )}
+                                {isOverrideRedeemed
+                                  ? 'Strict Mode Override Redeemed'
+                                  : 'Strict Mode Override Issued'}
+                                {reply.keyHint && (
+                                  <span className="rounded bg-[#131624]/80 px-1.5 py-0.5 font-mono text-[10px] text-[#E5E8F2]">
+                                    {reply.keyHint}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-mono text-[#80879E]">
+                                {formatDateTime(reply.createdAt)}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-[#F1F3F9]">
+                              {reply.body}
+                            </p>
+                          </div>
+                        );
+                      }
+
                       return (
                         <div
                           key={reply.id || `${reply.createdAt}-${reply.body.slice(0, 8)}`}
@@ -1378,6 +1527,11 @@ export function SupportCentrePage() {
                           <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-[#F1F3F9]">
                             {reply.body}
                           </p>
+                          <SupportAttachments
+                            caseId={selected.caseId}
+                            attachments={reply.attachments}
+                            compact
+                          />
                         </div>
                       );
                     })}

@@ -1075,4 +1075,60 @@ test('communityAnnouncements broadcasts write exact 4 fields and direct/reply pu
   assert.match(page, /400/);
 });
 
+test('Spark-plan screenshots & 24h Strict Mode Override preserve exact Android parity and RBAC', () => {
+  const overrideLib = fs.readFileSync(path.resolve('cloudflare-lib/strictOverride.ts'), 'utf8');
+  const fsRest = fs.readFileSync(path.resolve('cloudflare-lib/firestoreRest.ts'), 'utf8');
+  const collections = fs.readFileSync(path.resolve('cloudflare-lib/supportCollections.ts'), 'utf8');
+  const getAtt = fs.readFileSync(path.resolve('functions/api/getSupportAttachment.ts'), 'utf8');
+  const getCase = fs.readFileSync(path.resolve('functions/api/getSupportCase.ts'), 'utf8');
+  const issue = fs.readFileSync(path.resolve('functions/api/issueStrictOverride.ts'), 'utf8');
+  const revoke = fs.readFileSync(path.resolve('functions/api/revokeStrictOverride.ts'), 'utf8');
+  const reply = fs.readFileSync(path.resolve('functions/api/replySupportCase.ts'), 'utf8');
+  const attUi = fs.readFileSync(path.resolve('src/components/support/SupportAttachments.tsx'), 'utf8');
+  const ovrUi = fs.readFileSync(path.resolve('src/components/support/StrictOverridePanel.tsx'), 'utf8');
+
+  // Exact alphabet & hash formula matching SupportOverridePolicy.kt
+  assert.match(overrideLib, /ABCDEFGHJKLMNPQRSTUVWXYZ23456789/);
+  assert.match(overrideLib, /DC-SUP-\$\{chars\.slice\(0, 4\)\}-\$\{chars\.slice\(4, 8\)\}/);
+  assert.match(overrideLib, /DC-SUP-••••-\$\{canonical\.slice\(-4\)\}/);
+  assert.match(overrideLib, /dc_support_override:\$\{params\.targetUid\}:\$\{params\.overrideId\}:\$\{canonicalKey\}/);
+  assert.match(overrideLib, /sha256\$\$\{params\.saltHex\}\$\$\{digestHex\}/);
+  assert.match(overrideLib, /MAX_ATTACHMENT_DATA_URL_CHARS = 500_000/);
+
+  // Strictly allowlisted subdocument paths
+  assert.match(fsRest, /parentCollection === 'supportReports' && subCollection === 'attachments'/);
+  assert.match(fsRest, /parentCollection === 'users' && subCollection === 'strictOverrides'/);
+
+  // Android reply compatibility + attachments + override summary parsing
+  assert.match(collections, /parseSupportAttachments/);
+  assert.match(collections, /parseActiveOverrideSummary/);
+  assert.match(collections, /STRICT_OVERRIDE_ISSUED/);
+  assert.match(collections, /STRICT_OVERRIDE_REDEEMED/);
+  assert.match(reply, /senderRole:\s*'ADMIN'/);
+  assert.match(reply, /kind:\s*'TEXT'/);
+  assert.match(reply, /createdAt:\s*nowMs/);
+
+  // All 4 new routes enforce support.manage RBAC and never expose secrets or log plainKey/keyHash
+  for (const src of [getAtt, getCase, issue, revoke]) {
+    assert.match(src, /requireActiveAdmin\(ctx, 'support\.manage'\)/);
+    assert.equal(/PRIVATE KEY|@gmail\.com/i.test(src), false);
+  }
+  assert.match(getAtt, /validateAttachmentDataUrl/);
+  assert.match(issue, /tx\.createSubdocument\('users', targetUid, 'strictOverrides'/);
+  assert.match(issue, /support\.strict_override_issued/);
+  assert.match(issue, /previousStatus === 'closed' && actor\.role !== 'owner'/);
+  const auditStart = issue.indexOf('writeAuditLog(');
+  const issueAuditBlock = issue.slice(auditStart, issue.indexOf('});', auditStart) + 3);
+  assert.equal(/plainKey|keyHash/.test(issueAuditBlock), false, 'audit log must never store plainKey or keyHash');
+  assert.match(revoke, /tx\.updateSubdocument\('users', targetUid, 'strictOverrides'/);
+  assert.match(revoke, /support\.strict_override_revoked/);
+  assert.match(revoke, /currentOverrideStatus !== 'ACTIVE'/);
+
+  // Safe UI rendering (zero raw HTML injection, strict data:image allowlist)
+  assert.equal(/dangerouslySetInnerHTML|innerHTML/.test(attUi), false);
+  assert.equal(/dangerouslySetInnerHTML|innerHTML/.test(ovrUi), false);
+  assert.match(attUi, /image\\\/\(\?:jpeg\|png\|webp\);base64,/);
+  assert.match(attUi, /parsed\.protocol === 'https:'/);
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);

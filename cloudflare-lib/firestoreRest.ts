@@ -481,11 +481,170 @@ export class FirestoreRestClient {
     await this.commitWrites([{ delete: docName, currentDocument: { exists: true } }]);
   }
 
+  private assertValidSubpath(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string
+  ): void {
+    const allowed =
+      (parentCollection === 'supportReports' && subCollection === 'attachments') ||
+      (parentCollection === 'users' && subCollection === 'strictOverrides');
+    if (!allowed) {
+      throw new ApiError('invalid-argument', 'Disallowed subcollection path.');
+    }
+    if (!ID_PATTERN.test(parentId) || !ID_PATTERN.test(subId)) {
+      throw new ApiError('invalid-argument', 'Invalid document identifier.');
+    }
+  }
+
+  private subDocName(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string
+  ): string {
+    this.assertValidSubpath(parentCollection, parentId, subCollection, subId);
+    return `${this.documentPrefix}/${parentCollection}/${parentId}/${subCollection}/${subId}`;
+  }
+
+  private buildCreateSubWrite(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string,
+    data: Record<string, unknown>
+  ): FirestoreWrite {
+    const { fields, transforms } = splitFieldsAndTransforms(data);
+    return {
+      update: {
+        name: this.subDocName(parentCollection, parentId, subCollection, subId),
+        fields,
+      },
+      currentDocument: { exists: false },
+      ...(transforms.length > 0 ? { updateTransforms: transforms } : {}),
+    };
+  }
+
+  private buildUpdateSubWrite(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string,
+    data: Record<string, unknown>
+  ): FirestoreWrite {
+    const { fields, fieldPaths, transforms } = splitFieldsAndTransforms(data);
+    const docName = this.subDocName(parentCollection, parentId, subCollection, subId);
+    if (fieldPaths.length === 0 && transforms.length > 0) {
+      return {
+        transform: {
+          document: docName,
+          fieldTransforms: transforms,
+        },
+        currentDocument: { exists: true },
+      };
+    }
+    return {
+      update: {
+        name: docName,
+        fields,
+      },
+      updateMask: { fieldPaths },
+      currentDocument: { exists: true },
+      ...(transforms.length > 0 ? { updateTransforms: transforms } : {}),
+    };
+  }
+
+  async getSubdocument(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string,
+    transactionId?: string
+  ): Promise<FirestoreDocSnapshot> {
+    this.assertValidSubpath(parentCollection, parentId, subCollection, subId);
+    const qs = transactionId ? `?transaction=${encodeURIComponent(transactionId)}` : '';
+    const res = await fetch(
+      `${this.baseUrl}/${parentCollection}/${encodeURIComponent(parentId)}/${subCollection}/${encodeURIComponent(subId)}${qs}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+        },
+      }
+    );
+
+    if (res.status === 404) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      return {
+        exists: false,
+        id: subId,
+        data: null,
+        statusMessage: err.message,
+      };
+    }
+    if (!res.ok) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      throw new ApiError('internal', err.message || 'Firestore subdocument read failed.');
+    }
+
+    const raw = (await res.json()) as RawFirestoreDocument;
+    return {
+      exists: true,
+      id: subId,
+      data: decodeFields(raw.fields),
+    };
+  }
+
+  async createSubdocument(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    await this.commitWrites([
+      this.buildCreateSubWrite(parentCollection, parentId, subCollection, subId, data),
+    ]);
+  }
+
+  async updateSubdocument(
+    parentCollection: 'supportReports' | 'users',
+    parentId: string,
+    subCollection: 'attachments' | 'strictOverrides',
+    subId: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    await this.commitWrites([
+      this.buildUpdateSubWrite(parentCollection, parentId, subCollection, subId, data),
+    ]);
+  }
+
   async runTransaction<T>(
     fn: (tx: {
       get: (collection: string, docId: string) => Promise<FirestoreDocSnapshot>;
+      getSubdocument: (
+        parentCollection: 'supportReports' | 'users',
+        parentId: string,
+        subCollection: 'attachments' | 'strictOverrides',
+        subId: string
+      ) => Promise<FirestoreDocSnapshot>;
       create: (collection: string, docId: string, data: Record<string, unknown>) => void;
+      createSubdocument: (
+        parentCollection: 'supportReports' | 'users',
+        parentId: string,
+        subCollection: 'attachments' | 'strictOverrides',
+        subId: string,
+        data: Record<string, unknown>
+      ) => void;
       update: (collection: string, docId: string, data: Record<string, unknown>) => void;
+      updateSubdocument: (
+        parentCollection: 'supportReports' | 'users',
+        parentId: string,
+        subCollection: 'attachments' | 'strictOverrides',
+        subId: string,
+        data: Record<string, unknown>
+      ) => void;
       delete: (collection: string, docId: string) => void;
     }) => Promise<T>
   ): Promise<T> {
@@ -508,11 +667,35 @@ export class FirestoreRestClient {
     const writes: FirestoreWrite[] = [];
     const txApi = {
       get: (collection: string, docId: string) => this.get(collection, docId, transaction),
+      getSubdocument: (
+        parentCollection: 'supportReports' | 'users',
+        parentId: string,
+        subCollection: 'attachments' | 'strictOverrides',
+        subId: string
+      ) => this.getSubdocument(parentCollection, parentId, subCollection, subId, transaction),
       create: (collection: string, docId: string, data: Record<string, unknown>) => {
         writes.push(this.buildCreateWrite(collection, docId, data));
       },
+      createSubdocument: (
+        parentCollection: 'supportReports' | 'users',
+        parentId: string,
+        subCollection: 'attachments' | 'strictOverrides',
+        subId: string,
+        data: Record<string, unknown>
+      ) => {
+        writes.push(this.buildCreateSubWrite(parentCollection, parentId, subCollection, subId, data));
+      },
       update: (collection: string, docId: string, data: Record<string, unknown>) => {
         writes.push(this.buildUpdateWrite(collection, docId, data));
+      },
+      updateSubdocument: (
+        parentCollection: 'supportReports' | 'users',
+        parentId: string,
+        subCollection: 'attachments' | 'strictOverrides',
+        subId: string,
+        data: Record<string, unknown>
+      ) => {
+        writes.push(this.buildUpdateSubWrite(parentCollection, parentId, subCollection, subId, data));
       },
       delete: (collection: string, docId: string) => {
         writes.push(this.buildDeleteWrite(collection, docId));

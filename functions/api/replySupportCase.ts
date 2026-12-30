@@ -9,6 +9,7 @@ import { randomUuid } from '../../cloudflare-lib/crypto';
 import { sendDeviceTokenAnnouncement } from '../../cloudflare-lib/fcm';
 import { SERVER_TIMESTAMP } from '../../cloudflare-lib/firestoreRest';
 import {
+  extractTargetUserId,
   normalizeSupportStatus,
   toAndroidReportStatus,
   type SupportCollectionName,
@@ -20,6 +21,8 @@ import { ApiError, PROJECT_ID, VALID_STATUSES } from '../../cloudflare-lib/types
  * Appends an authorized admin reply to a support case in /supportCases or Android
  * /supportReports, syncs adminNote + status, optionally sends an FCM push notification
  * if a device token exists, and logs an immutable audit event.
+ * For /supportReports, writes Android's exact reply shape with integer epoch ms
+ * createdAt and preserves every existing array entry verbatim.
  */
 const endpoint = createAdminHandler(async (ctx) => {
   const { admin: actor } = await requireActiveAdmin(ctx, 'support.manage');
@@ -35,14 +38,9 @@ const endpoint = createAdminHandler(async (ctx) => {
     throw new ApiError('invalid-argument', 'Invalid status value.');
   }
 
-  const reply = {
-    id: `rpl_${randomUuid().replace(/-/g, '').slice(0, 16)}`,
-    senderRole: 'admin',
-    senderName: actor.displayName || 'Support Team',
-    senderUid: actor.uid,
-    body: message,
-    createdAt: new Date().toISOString(),
-  };
+  const nowMs = Date.now();
+  const replyId = `rpl_${randomUuid().replace(/-/g, '').slice(0, 16)}`;
+  const senderDisplay = actor.displayName || 'Digital Control Support';
 
   const result = await ctx.db.runTransaction(async (tx) => {
     let collectionName: SupportCollectionName = 'supportCases';
@@ -82,32 +80,53 @@ const endpoint = createAdminHandler(async (ctx) => {
         ? 'waiting_user'
         : previousStatus);
 
-    const updatePayload: Record<string, unknown> = {
-      replies: [...existingReplies, reply],
-      lastReplyText: message.slice(0, 240),
-      lastReplyAt: SERVER_TIMESTAMP,
-      status: collectionName === 'supportReports' ? toAndroidReportStatus(nextStatus) : nextStatus,
-      assignedToUid: actor.uid,
-      assignedToName: actor.displayName,
-      updatedAt: SERVER_TIMESTAMP,
-      readAt: SERVER_TIMESTAMP,
-      readByUid: actor.uid,
-      readByName: actor.displayName || actor.email || 'Administrator',
-    };
+    const storedReply =
+      collectionName === 'supportReports'
+        ? {
+            sender: senderDisplay,
+            senderRole: 'ADMIN',
+            senderId: actor.uid,
+            message,
+            kind: 'TEXT',
+            createdAt: nowMs,
+          }
+        : {
+            id: replyId,
+            senderRole: 'admin',
+            senderName: senderDisplay,
+            senderUid: actor.uid,
+            body: message,
+            createdAt: new Date(nowMs).toISOString(),
+          };
+
+    const updatePayload: Record<string, unknown> =
+      collectionName === 'supportReports'
+        ? {
+            replies: [...existingReplies, storedReply],
+            status: toAndroidReportStatus(nextStatus),
+            adminNote: message,
+            updatedAt: SERVER_TIMESTAMP,
+          }
+        : {
+            replies: [...existingReplies, storedReply],
+            lastReplyText: message.slice(0, 240),
+            lastReplyAt: SERVER_TIMESTAMP,
+            status: nextStatus,
+            assignedToUid: actor.uid,
+            assignedToName: actor.displayName,
+            updatedAt: SERVER_TIMESTAMP,
+            readAt: SERVER_TIMESTAMP,
+            readByUid: actor.uid,
+            readByName: actor.displayName || actor.email || 'Administrator',
+          };
+
     if (collectionName === 'supportReports') {
       updatePayload.adminNote = message;
     }
 
     tx.update(collectionName, caseId, updatePayload);
 
-    const userId =
-      typeof existing.userId === 'string' && existing.userId.trim()
-        ? existing.userId.trim()
-        : typeof existing.uid === 'string' && existing.uid.trim()
-          ? existing.uid.trim()
-          : typeof existing.reporterUid === 'string' && existing.reporterUid.trim()
-            ? existing.reporterUid.trim()
-            : '';
+    const userId = extractTargetUserId(existing);
 
     const subject =
       typeof existing.subject === 'string' && existing.subject.trim()
@@ -133,7 +152,7 @@ const endpoint = createAdminHandler(async (ctx) => {
           tokens,
           title: `Support reply: ${result.subject.slice(0, 60)}`,
           body: message.slice(0, 180),
-          notificationId: reply.id,
+          notificationId: replyId,
         });
         pushStatus = dispatch.status;
         pushNote =
@@ -155,17 +174,19 @@ const endpoint = createAdminHandler(async (ctx) => {
     action: 'support.case_replied',
     targetResource: `${result.collectionName}/${caseId}`,
     result: 'success',
-    metadata: { replyId: reply.id, nextStatus: result.nextStatus, pushStatus },
+    metadata: { replyId, nextStatus: result.nextStatus, pushStatus },
   });
 
   return {
     caseId,
     reply: {
-      id: reply.id,
-      senderRole: reply.senderRole,
-      senderName: reply.senderName,
-      body: reply.body,
-      createdAt: reply.createdAt,
+      id: replyId,
+      senderRole: 'admin' as const,
+      senderName: senderDisplay,
+      senderId: actor.uid,
+      body: message,
+      kind: 'TEXT' as const,
+      createdAt: new Date(nowMs).toISOString(),
     },
     status: result.nextStatus,
     pushStatus,
