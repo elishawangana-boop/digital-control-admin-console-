@@ -70,17 +70,10 @@ export async function computeOverrideKeyHash(params: {
   return `sha256$${params.saltHex}$${digestHex}`;
 }
 
+export const OVERRIDE_COOLDOWN_DAYS = 30;
+
 export function buildOverrideIssuedMessage(plainKey: string): string {
-  return [
-    'Support issued a 24h single-use Strict Mode Override.',
-    `Support Key: ${plainKey}`,
-    '',
-    'How to deactivate Strict Mode:',
-    '1. Open Digital Control → Modes.',
-    '2. Tap the "Active Strict Mode Lock" title 5 times to open Support Recovery Override.',
-    '3. Enter the Support Key above and confirm.',
-    '(Or tap "Deactivate Strict Mode Now" inside this ticket.)',
-  ].join('\n');
+  return `Your single-use 24-hour Support Override Key is: ${plainKey}. Open the Modes tab, tap "Active Strict Mode Lock" 5 times, and enter this key to deactivate Strict Mode. Please note: Support Override Keys are offered only once every ${OVERRIDE_COOLDOWN_DAYS} days (a full ${OVERRIDE_COOLDOWN_DAYS} days from your last key, not the start of a new calendar month).`;
 }
 
 export function validateAttachmentDataUrl(

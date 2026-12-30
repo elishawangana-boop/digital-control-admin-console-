@@ -22,6 +22,7 @@ export const DEFAULT_SUPPORT_ASSISTANT_CONFIG: SupportAssistantConfig = {
     '- Ask the user to confirm they are on the latest version of Digital Control.',
     '- For login delays or temporary glitches, suggest checking internet connectivity, force-closing and reopening the app, or signing out and signing back in.',
     '- For timer or blocking issues, remind the user to verify that Android Usage Access / Accessibility permissions and battery optimization exemptions are still enabled.',
+    '- Support Override Keys for Strict Mode are single-use, valid for 24 hours, and offered only once every 30 days (a full 30 days from the last key, not the start of a new calendar month). To use a key, users open the Modes tab, tap "Active Strict Mode Lock" 5 times, and enter the key. Never invent or fabricate a Support Override Key.',
     '- Never invent new features, release dates, pricing, or refund guarantees.',
   ].join('\n'),
   escalationRules: [

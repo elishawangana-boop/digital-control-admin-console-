@@ -60,6 +60,7 @@ export function StrictOverridePanel({
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [issuedKey, setIssuedKey] = useState<{ caseId: string; plainKey: string; keyHint: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -72,6 +73,7 @@ export function StrictOverridePanel({
     setReason('');
     setFeedback(null);
     setCopiedKey(false);
+    setCopiedMessage(false);
     setIssuedKey((prev) => (prev && prev.caseId !== ticket.caseId ? null : prev));
   }, [ticket.caseId]);
 
@@ -194,6 +196,20 @@ export function StrictOverridePanel({
     }
   };
 
+  const buildCustomerMessage = (plainKey: string) =>
+    `Your single-use 24-hour Support Override Key is: ${plainKey}. Open the Modes tab, tap "Active Strict Mode Lock" 5 times, and enter this key to deactivate Strict Mode. Please note: Support Override Keys are offered only once every 30 days (a full 30 days from your last key, not the start of a new calendar month).`;
+
+  const handleCopyMessage = async () => {
+    if (!issuedKey?.plainKey) return;
+    try {
+      await navigator.clipboard.writeText(buildCustomerMessage(issuedKey.plainKey));
+      setCopiedMessage(true);
+      window.setTimeout(() => setCopiedMessage(false), 1800);
+    } catch {
+      // Clipboard may be blocked in restricted contexts.
+    }
+  };
+
   return (
     <div className="space-y-3 rounded-lg border border-[#2F354D] bg-[#131624] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -267,21 +283,35 @@ export function StrictOverridePanel({
                 {issuedKey.plainKey}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyPlainKey()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#46D291]/40 bg-[#171A27] px-3 py-1.5 text-xs font-medium text-[#46D291] hover:bg-[#1F2333] cursor-pointer"
-            >
-              {copiedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copiedKey ? 'Copied' : 'Copy key'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyPlainKey()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#46D291]/40 bg-[#171A27] px-3 py-1.5 text-xs font-medium text-[#46D291] hover:bg-[#1F2333] cursor-pointer"
+              >
+                {copiedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedKey ? 'Copied' : 'Copy key'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyMessage()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2F354D] bg-[#171A27] px-3 py-1.5 text-xs font-medium text-[#E5E8F2] hover:bg-[#1F2333] cursor-pointer"
+              >
+                {copiedMessage ? <Check className="h-3.5 w-3.5 text-[#46D291]" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedMessage ? 'Message copied' : 'Copy message'}</span>
+              </button>
+            </div>
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-[#A5AAB9]">
             Only a salted hash is stored in <span className="font-mono text-[#E5E8F2]">strictOverrides</span>.
-            The key and step-by-step recovery guide were posted directly into this ticket.
+            The key and step-by-step recovery message (including the rolling 30-day policy) were posted directly into this ticket.
           </p>
         </div>
       )}
+
+      <p className="text-[11px] leading-relaxed text-[#80879E]">
+        Policy: Support Override Keys are single-use, valid for 24 hours, and offered only once every 30 days (a full 30 days from the last key, not the start of a new calendar month).
+      </p>
 
       {feedback && (
         <NoticeBanner

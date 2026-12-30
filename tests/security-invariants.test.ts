@@ -1094,6 +1094,10 @@ test('Spark-plan screenshots & 24h Strict Mode Override preserve exact Android p
   assert.match(overrideLib, /dc_support_override:\$\{params\.targetUid\}:\$\{params\.overrideId\}:\$\{canonicalKey\}/);
   assert.match(overrideLib, /sha256\$\$\{params\.saltHex\}\$\$\{digestHex\}/);
   assert.match(overrideLib, /MAX_ATTACHMENT_DATA_URL_CHARS = 500_000/);
+  assert.match(overrideLib, /OVERRIDE_COOLDOWN_DAYS = 30/);
+  assert.match(overrideLib, /Your single-use 24-hour Support Override Key is: \$\{plainKey\}\. Open the Modes tab, tap "Active Strict Mode Lock" 5 times, and enter this key to deactivate Strict Mode\. Please note: Support Override Keys are offered only once every \$\{OVERRIDE_COOLDOWN_DAYS\} days/);
+  assert.match(ovrUi, /Copy message/);
+  assert.match(ovrUi, /once every 30 days/);
 
   // Strictly allowlisted subdocument paths
   assert.match(fsRest, /parentCollection === 'supportReports' && subCollection === 'attachments'/);
