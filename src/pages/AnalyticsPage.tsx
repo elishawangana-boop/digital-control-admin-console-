@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   BarChart,
   Bar,
@@ -43,6 +44,7 @@ const DATE_RANGES: DateRangeOption[] = [
 
 export function AnalyticsPage() {
   const { isPreviewMode, adminProfile } = useAuth();
+  const navigate = useNavigate();
   const isOwner = adminProfile?.role === 'owner' && !isPreviewMode;
   const [range, setRange] = useState<DateRangeOption['id']>('30d');
   const [customStart, setCustomStart] = useState(() => {
@@ -183,7 +185,7 @@ export function AnalyticsPage() {
         action: moderationTarget.action,
         postId: moderationTarget.report.postId,
         commentId: moderationTarget.report.commentId,
-        resolutionNote: resolutionNote.trim() || undefined,
+        decisionNote: resolutionNote.trim().slice(0, 300) || undefined,
       });
       const label =
         moderationTarget.action === 'delete_post'
@@ -426,7 +428,12 @@ export function AnalyticsPage() {
 
       <SectionCard
         title="Community moderation"
-        subtitle="Owner-only · Resolve/dismiss reports or remove abusive posts and comments safely (all actions are audit-logged)"
+        subtitle="Owner-only · Quick preview — open the full Community page for posts, polls, images, threaded comments, and moderation history"
+        action={
+          <SecondaryButton type="button" onClick={() => navigate('/community')}>
+            Open Community
+          </SecondaryButton>
+        }
       >
         {moderationFeedback && (
           <div className="mb-4">
@@ -454,8 +461,8 @@ export function AnalyticsPage() {
         ) : (
           <div className="space-y-3">
             {reports.map((report) => {
-              const status = (report.status ?? 'open').toLowerCase();
-              const isResolved = status === 'resolved' || status === 'dismissed';
+              const statusUpper = (report.status ?? 'PENDING').toUpperCase();
+              const isResolved = statusUpper === 'RESOLVED' || statusUpper === 'DISMISSED';
               return (
                 <div
                   key={report.id}
@@ -465,17 +472,19 @@ export function AnalyticsPage() {
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-[#F1F3F9]">
-                          {report.reason || 'Reported content'}
+                          {report.reasonLabel || report.reason || 'Reported content'}
                         </span>
                         <StatusLabel
                           tone={
-                            status === 'resolved'
+                            statusUpper === 'RESOLVED'
                               ? 'operational'
-                              : status === 'dismissed'
+                              : statusUpper === 'DISMISSED'
                                 ? 'neutral'
-                                : 'warning'
+                                : statusUpper === 'UNDER_REVIEW'
+                                  ? 'info'
+                                  : 'warning'
                           }
-                          label={status}
+                          label={statusUpper.replace('_', ' ')}
                         />
                         {report.targetType && (
                           <span className="font-mono text-[11px] text-[#80879E]">
@@ -483,6 +492,9 @@ export function AnalyticsPage() {
                           </span>
                         )}
                       </div>
+                      {report.commentExcerpt && (
+                        <p className="text-[#E5E8F2] italic">&ldquo;{report.commentExcerpt}&rdquo;</p>
+                      )}
                       {report.details && (
                         <p className="text-[#A5AAB9] leading-relaxed">{report.details}</p>
                       )}
@@ -492,9 +504,9 @@ export function AnalyticsPage() {
                         {report.commentId ? ` · Comment: ${report.commentId}` : ''}
                         {report.createdAt ? ` · ${formatDateTime(report.createdAt)}` : ''}
                       </p>
-                      {report.resolutionNote && (
+                      {(report.decisionNote || report.resolutionNote) && (
                         <p className="text-[11px] text-[#A5AAB9]">
-                          Note: {report.resolutionNote}
+                          Note: {report.decisionNote || report.resolutionNote}
                         </p>
                       )}
                     </div>
@@ -576,7 +588,7 @@ export function AnalyticsPage() {
               <span className="font-medium text-[#A5AAB9]">Optional moderation note</span>
               <input
                 type="text"
-                maxLength={500}
+                maxLength={300}
                 value={resolutionNote}
                 onChange={(e) => setResolutionNote(e.target.value)}
                 placeholder="Reason or follow-up note"

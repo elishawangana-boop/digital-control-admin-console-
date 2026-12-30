@@ -481,6 +481,42 @@ export class FirestoreRestClient {
     await this.commitWrites([{ delete: docName, currentDocument: { exists: true } }]);
   }
 
+  async getCommunityPostImage(postId: string, imageId: string): Promise<FirestoreDocSnapshot> {
+    if (!ID_PATTERN.test(postId) || !ID_PATTERN.test(imageId)) {
+      throw new ApiError('invalid-argument', 'Invalid post or image identifier.');
+    }
+    const res = await fetch(
+      `${this.baseUrl}/communityPosts/${encodeURIComponent(postId)}/images/${encodeURIComponent(imageId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+        },
+      }
+    );
+    if (res.status === 404) {
+      return { exists: false, id: imageId, data: null };
+    }
+    if (!res.ok) {
+      const err = parseFirestoreErrorMessage(await res.text());
+      throw new ApiError('internal', err.message || 'Failed to read post image.');
+    }
+    const raw = (await res.json()) as RawFirestoreDocument;
+    return {
+      exists: true,
+      id: imageId,
+      data: decodeFields(raw.fields),
+    };
+  }
+
+  async deleteCommunityPostImage(postId: string, imageId: string): Promise<void> {
+    if (!ID_PATTERN.test(postId) || !ID_PATTERN.test(imageId)) {
+      throw new ApiError('invalid-argument', 'Invalid post or image identifier.');
+    }
+    const docName = `${this.documentPrefix}/communityPosts/${postId}/images/${imageId}`;
+    await this.commitWrites([{ delete: docName, currentDocument: { exists: true } }]);
+  }
+
   private assertValidSubpath(
     parentCollection: 'supportReports' | 'users',
     parentId: string,

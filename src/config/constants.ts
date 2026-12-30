@@ -129,6 +129,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { path: '/analytics', label: 'Analytics', shortLabel: 'Analytics', permission: 'analytics.view', group: 'primary', ownerOnly: true },
   { path: '/diagnostics', label: 'Diagnostics', shortLabel: 'Diagnostics', permission: 'diagnostics.view', group: 'operations' },
   { path: '/support', label: 'Support Centre', shortLabel: 'Support', permission: 'support.manage', group: 'operations' },
+  { path: '/community', label: 'Community', shortLabel: 'Community', permission: 'analytics.view', group: 'operations', ownerOnly: true },
   { path: '/subscriptions', label: 'Subscriptions', shortLabel: 'Billing', permission: 'subscriptions.view', group: 'operations', ownerOnly: true },
   { path: '/configuration', label: 'App Configuration', shortLabel: 'Config', permission: 'configuration.manage', group: 'governance', ownerOnly: true },
   { path: '/notifications', label: 'Notifications', shortLabel: 'Alerts', permission: 'notifications.manage', group: 'governance', ownerOnly: true },

@@ -10,6 +10,7 @@ import { UsersPage } from '@/src/pages/UsersPage';
 import { AnalyticsPage } from '@/src/pages/AnalyticsPage';
 import { DiagnosticsPage } from '@/src/pages/DiagnosticsPage';
 import { SupportCentrePage } from '@/src/pages/SupportCentrePage';
+import { CommunityPage } from '@/src/pages/CommunityPage';
 import { SubscriptionsPage } from '@/src/pages/SubscriptionsPage';
 import { AppConfigurationPage } from '@/src/pages/AppConfigurationPage';
 import { NotificationsPage } from '@/src/pages/NotificationsPage';
@@ -103,6 +104,14 @@ function ConsoleRouter() {
           element={
             <ProtectedRoute permission="support.manage">
               <SupportCentrePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/community"
+          element={
+            <ProtectedRoute permission="analytics.view">
+              <CommunityPage />
             </ProtectedRoute>
           }
         />

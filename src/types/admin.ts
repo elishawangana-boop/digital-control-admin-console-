@@ -214,20 +214,90 @@ export interface FeatureInventoryItem {
   notes: string;
 }
 
+export type CommunityPostStatus = 'ACTIVE' | 'HIDDEN';
+export type CommunityReportStatus = 'PENDING' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
+export type CommunityReportTargetType = 'POST' | 'COMMENT';
+
+export interface CommunityPoll {
+  question: string;
+  options: string[];
+  voteCounts: number[];
+  totalVotes: number;
+}
+
+export interface CommunityPost {
+  postId: string;
+  title: string;
+  hasExplicitTitle: boolean;
+  body: string;
+  tags: string[];
+  legacyTopic: string | null;
+  status: CommunityPostStatus;
+  authorId: string;
+  authorNickname: string;
+  imageId: string | null;
+  imagePath: string | null;
+  poll: CommunityPoll | null;
+  likeCount: number;
+  commentCount: number;
+  reportCount: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+  editedAt: string | null;
+}
+
+export interface CommunityPostImagePayload {
+  postId: string;
+  imageId: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  createdAt: string | null;
+}
+
+export interface CommunityComment {
+  commentId: string;
+  postId: string;
+  authorId: string;
+  authorNickname: string;
+  body: string;
+  parentCommentId: string | null;
+  replyToNickname: string | null;
+  reportCount: number;
+  createdAt: string | null;
+}
+
+export interface ModerationHistoryEntry {
+  status: CommunityReportStatus;
+  action: string;
+  note: string;
+  moderatorId: string;
+  atMillis: number;
+}
+
 export interface CommunityReportSummary {
   id: string;
   reason?: string;
-  status?: string;
-  targetType?: string;
+  reasonLabel?: string;
+  status?: CommunityReportStatus | string;
+  targetType?: CommunityReportTargetType | string;
   postId?: string;
   commentId?: string;
   targetId?: string;
+  commentExcerpt?: string;
+  postTitle?: string;
+  targetAuthorId?: string;
+  targetAuthorNickname?: string;
+  reporterId?: string;
   details?: string;
+  decisionNote?: string;
   moderationAction?: string;
   resolvedBy?: string;
   resolvedAt?: string | null;
   resolutionNote?: string;
+  moderationHistory?: ModerationHistoryEntry[];
   createdAt: string | null;
+  updatedAt?: string | null;
 }
 
 export interface DateRangeOption {

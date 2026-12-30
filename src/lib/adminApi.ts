@@ -14,8 +14,13 @@ import type {
   AppConfiguration,
   AssistantTone,
   AuditLogEntry,
+  CommunityComment,
+  CommunityPost,
+  CommunityPostImagePayload,
+  CommunityReportStatus,
   CommunityReportSummary,
   ManagedUser,
+  ModerationHistoryEntry,
   NotificationRecord,
   PermissionKey,
   SupportAssistantConfig,
@@ -715,18 +720,103 @@ export async function invokeSendAdminNotification(input: {
   return callAdminEndpoint('sendAdminNotification', input);
 }
 
+export async function fetchCommunityPosts(maxRows = 100): Promise<QueryOutcome<CommunityPost[]>> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(maxRows)));
+  try {
+    const res = await callAdminEndpoint<{ posts?: CommunityPost[]; totalCount?: number }>(
+      'listCommunityPosts',
+      { limit: safeLimit }
+    );
+    const rows = Array.isArray(res.posts) ? res.posts : [];
+    return {
+      data: rows,
+      availability: rows.length > 0 ? 'live' : 'empty',
+      message: rows.length > 0 ? `Loaded ${rows.length} post(s).` : 'No community posts yet.',
+      source: 'API /listCommunityPosts',
+    };
+  } catch (error) {
+    const classified = classifyError(error);
+    return {
+      data: [],
+      availability: classified.availability,
+      message: classified.message,
+      source: 'API /listCommunityPosts',
+    };
+  }
+}
+
+const communityImageCache = new Map<string, CommunityPostImagePayload>();
+
+export async function fetchCommunityPostImage(
+  postId: string,
+  imageId: string
+): Promise<CommunityPostImagePayload> {
+  const key = `communityPosts/${postId}/images/${imageId}`;
+  const cached = communityImageCache.get(key);
+  if (cached) return cached;
+
+  const payload = await callAdminEndpoint<CommunityPostImagePayload>('getCommunityPostImage', {
+    postId,
+    imageId,
+  });
+  communityImageCache.set(key, payload);
+  return payload;
+}
+
+export async function fetchCommunityPostComments(postId: string): Promise<CommunityComment[]> {
+  const res = await callAdminEndpoint<{ comments?: CommunityComment[] }>('getCommunityPostComments', {
+    postId,
+  });
+  return Array.isArray(res.comments) ? res.comments : [];
+}
+
+export async function invokeModerateCommunityPost(input: {
+  postId: string;
+  action: 'hide' | 'restore' | 'delete';
+  note?: string;
+  notifyAuthor?: boolean;
+}): Promise<{
+  postId: string;
+  action: 'hide' | 'restore' | 'delete';
+  status: 'ACTIVE' | 'HIDDEN' | 'DELETED';
+  imageDeleted: boolean;
+  notificationSent: boolean;
+}> {
+  return callAdminEndpoint('moderateCommunityPost', input);
+}
+
+export async function invokeDeleteCommunityComment(input: {
+  postId: string;
+  commentId: string;
+  note?: string;
+  notifyAuthor?: boolean;
+}): Promise<{
+  postId: string;
+  commentId: string;
+  deleted: boolean;
+  notificationSent: boolean;
+}> {
+  return callAdminEndpoint('deleteCommunityComment', input);
+}
+
 export async function invokeModerateCommunityReport(input: {
   reportId: string;
-  action: 'resolve_report' | 'dismiss_report' | 'delete_post' | 'delete_comment';
+  action: 'under_review' | 'resolve_report' | 'dismiss_report' | 'delete_post' | 'delete_comment';
   postId?: string;
   commentId?: string;
+  decisionNote?: string;
   resolutionNote?: string;
+  notifyUser?: boolean;
 }): Promise<{
   reportId?: string;
-  status?: string;
+  status?: CommunityReportStatus | string;
   action?: string;
+  decisionNote?: string;
+  moderationHistory?: ModerationHistoryEntry[];
   contentDeleted?: boolean;
+  imageDeleted?: boolean;
   alreadyMissing?: boolean;
+  notificationSent?: boolean;
 }> {
   return callAdminEndpoint('moderateCommunityReport', input);
 }

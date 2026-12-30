@@ -4,16 +4,8 @@ import {
   requireOwner,
   requireStrictBoolean,
 } from '../../cloudflare-lib/adminCore';
+import { mapCommunityReport } from '../../cloudflare-lib/community';
 import { ApiError } from '../../cloudflare-lib/types';
-
-function toIsoString(value: unknown): string | null {
-  if (!value) return null;
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return new Date(value).toISOString();
-  }
-  return null;
-}
 
 function parseLimit(raw: unknown, fallback = 100): number {
   if (raw === undefined) return fallback;
@@ -24,8 +16,9 @@ function parseLimit(raw: unknown, fallback = 100): number {
 }
 
 /**
- * Owner-only read endpoint for /communityReports summaries.
- * Keeps Firestore /communityReports rules strictly locked against direct client reads.
+ * Owner-only read endpoint for /communityReports supporting POST & COMMENT targets,
+ * all 9 report reasons with legacy mapping, normalized statuses, decisionNote,
+ * and moderationHistory (zero email addresses exposed).
  */
 const endpoint = createAdminHandler(async (ctx) => {
   const { admin: actor } = await requireActiveAdmin(ctx, 'analytics.view');
@@ -44,47 +37,13 @@ const endpoint = createAdminHandler(async (ctx) => {
   const maxRows = parseLimit(ctx.payload.limit, 100);
   const docs = await ctx.db.list('communityReports', maxRows);
 
-  const reports = docs.map((docSnap) => {
-    const data = docSnap.data ?? {};
-    const postId = typeof data.postId === 'string' ? data.postId : undefined;
-    const commentId = typeof data.commentId === 'string' ? data.commentId : undefined;
-    const targetId =
-      typeof data.targetId === 'string'
-        ? data.targetId
-        : commentId ?? postId ?? undefined;
-    const rawDetails =
-      typeof data.details === 'string'
-        ? data.details
-        : typeof data.description === 'string'
-          ? data.description
-          : undefined;
-    return {
-      id: docSnap.id,
-      reason: typeof data.reason === 'string' ? data.reason : undefined,
-      status: typeof data.status === 'string' ? data.status : undefined,
-      targetType:
-        typeof data.targetType === 'string'
-          ? data.targetType
-          : typeof data.type === 'string'
-            ? data.type
-            : commentId
-              ? 'community_comment'
-              : postId
-                ? 'community_post'
-                : undefined,
-      postId,
-      commentId,
-      targetId,
-      details: rawDetails ? rawDetails.slice(0, 300) : undefined,
-      moderationAction:
-        typeof data.moderationAction === 'string' ? data.moderationAction : undefined,
-      resolvedBy: typeof data.resolvedBy === 'string' ? data.resolvedBy : undefined,
-      resolvedAt: toIsoString(data.resolvedAt),
-      resolutionNote:
-        typeof data.resolutionNote === 'string' ? data.resolutionNote.slice(0, 500) : undefined,
-      createdAt: toIsoString(data.createdAt),
-    };
-  });
+  const reports = docs
+    .map((docSnap) => mapCommunityReport(docSnap.id, docSnap.data ?? {}))
+    .sort((a, b) => {
+      const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+      const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+      return tb - ta;
+    });
 
   return { reports, totalCount };
 });

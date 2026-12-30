@@ -1131,4 +1131,116 @@ test('Spark-plan screenshots & 24h Strict Mode Override preserve exact Android p
   assert.match(attUi, /parsed\.protocol === 'https:'/);
 });
 
+test('Upgraded Community moderation, Spark-plan post images, notifications, and indexes preserve parity and security invariants', () => {
+  const types = fs.readFileSync(path.resolve('cloudflare-lib/types.ts'), 'utf8');
+  const community = fs.readFileSync(path.resolve('cloudflare-lib/community.ts'), 'utf8');
+  const listPosts = fs.readFileSync(path.resolve('functions/api/listCommunityPosts.ts'), 'utf8');
+  const getImg = fs.readFileSync(path.resolve('functions/api/getCommunityPostImage.ts'), 'utf8');
+  const getComments = fs.readFileSync(path.resolve('functions/api/getCommunityPostComments.ts'), 'utf8');
+  const modPost = fs.readFileSync(path.resolve('functions/api/moderateCommunityPost.ts'), 'utf8');
+  const delComment = fs.readFileSync(path.resolve('functions/api/deleteCommunityComment.ts'), 'utf8');
+  const listReports = fs.readFileSync(path.resolve('functions/api/listCommunityReports.ts'), 'utf8');
+  const modReport = fs.readFileSync(path.resolve('functions/api/moderateCommunityReport.ts'), 'utf8');
+  const imgUi = fs.readFileSync(path.resolve('src/components/community/CommunityPostImage.tsx'), 'utf8');
+  const indexes = JSON.parse(fs.readFileSync(path.resolve('firestore.indexes.json'), 'utf8')) as {
+    indexes: Array<{ collectionGroup: string; fields: Array<{ fieldPath: string; order: string }> }>;
+  };
+
+  assert.match(types, /'communityNotifications'/);
+
+  // All 9 canonical report reason codes + legacy mappings
+  for (const code of [
+    'INAPPROPRIATE_POST',
+    'MISLEADING_INFO',
+    'HARASSMENT',
+    'SPAM',
+    'OFFENSIVE_LANGUAGE',
+    'IMPERSONATION',
+    'INAPPROPRIATE_IMAGE',
+    'ABUSIVE_COMMENT',
+    'OTHER',
+  ]) {
+    assert.ok(community.includes(code), `Missing report reason code: ${code}`);
+  }
+  assert.match(community, /upper === 'INAPPROPRIATE_POST' \|\| upper === 'INAPPROPRIATE'/);
+  assert.match(community, /upper === 'MISLEADING_INFO' \|\| upper === 'MISINFORMATION'/);
+
+  // All 13 supported tags + 9 legacy tags
+  for (const tag of [
+    'About to relapse',
+    'Article',
+    'Christian',
+    'Dealing with urges',
+    'Hindu',
+    'I relapsed',
+    "I'm new here",
+    'Meme',
+    'Motivation',
+    'Muslim',
+    'Need an accountability partner',
+    'Question',
+    'Random',
+    'Habit Building',
+    'Accountability',
+    'Study Habits',
+    'Digital Minimalism',
+    'Personal Growth',
+    'Recovery & Relapse',
+    'Productivity',
+    'Small Wins',
+    'General Support',
+  ]) {
+    assert.ok(community.includes(tag), `Missing community tag: ${tag}`);
+  }
+
+  // Exact MODERATION notification contract + self-notify guard
+  assert.match(community, /MODERATION_ACTOR_NICKNAME = 'DigitalControl_Mod'/);
+  assert.match(community, /ACTOR_NICKNAME_PATTERN = \/\^\[a-zA-Z0-9_\]\{3,24\}\$\//);
+  assert.match(community, /type: 'MODERATION'/);
+  assert.match(community, /recipientId === params\.actorId/);
+
+  // Exact field updates on moderateCommunityPost (hide/restore) and image cleanup on delete
+  const postUpdateMatch = modPost.match(/ctx\.db\.update\('communityPosts',\s*postId,\s*\{([\s\S]*?)\}\);/);
+  assert.ok(postUpdateMatch, 'moderateCommunityPost must update communityPosts');
+  const postUpdateKeys = [...postUpdateMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*(?::|,)/gm)].map((m) => m[1]);
+  assert.deepEqual(postUpdateKeys, ['status', 'updatedAt']);
+  assert.match(modPost, /deleteCommunityPostImage\(postId, imageId\)/);
+  assert.match(modPost, /community\.post_moderated/);
+
+  // Exact 4-field update on moderateCommunityReport + image cleanup on delete_post
+  const reportUpdateMatch = modReport.match(/ctx\.db\.update\('communityReports',\s*reportId,\s*\{([\s\S]*?)\}\);/);
+  assert.ok(reportUpdateMatch, 'moderateCommunityReport must update communityReports');
+  const reportUpdateKeys = [...reportUpdateMatch[1].matchAll(/^\s*([a-zA-Z0-9_]+)\s*(?::|,)/gm)].map((m) => m[1]);
+  assert.deepEqual(reportUpdateKeys, ['status', 'decisionNote', 'moderationHistory', 'updatedAt']);
+  assert.match(modReport, /deleteCommunityPostImage\(resolvedPostId, imageId\)/);
+  assert.match(modReport, /community\.report_moderated/);
+
+  // Owner-only RBAC and no secrets/emails in community endpoints
+  for (const src of [listPosts, getImg, getComments, modPost, delComment, listReports, modReport]) {
+    assert.match(src, /requireActiveAdmin\(ctx, 'analytics\.view'\)/);
+    assert.match(src, /requireOwner\(actor\)/);
+    assert.equal(/PRIVATE KEY|@gmail\.com/i.test(src), false);
+  }
+  assert.match(getImg, /validateAttachmentDataUrl/);
+  assert.match(imgUi, /image\\\/\(\?:jpeg\|png\|webp\);base64,/);
+  assert.equal(/dangerouslySetInnerHTML|innerHTML/.test(imgUi), false);
+
+  // Public community listing endpoints never serialize user emails
+  for (const src of [listPosts, getComments, listReports]) {
+    const codeOnly = src
+      .split(/\r?\n/)
+      .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+      .join('\n');
+    assert.equal(/authorEmail|reporterEmail|userEmail|\.email\b/i.test(codeOnly), false);
+  }
+
+  // Required composite indexes in firestore.indexes.json
+  const indexKeys = indexes.indexes.map(
+    (idx) => `${idx.collectionGroup}:${idx.fields.map((f) => `${f.fieldPath}:${f.order}`).join(',')}`
+  );
+  assert.ok(indexKeys.includes('communityPosts:authorId:ASCENDING,createdAt:DESCENDING'));
+  assert.ok(indexKeys.includes('communityReports:status:ASCENDING,createdAt:DESCENDING'));
+  assert.ok(indexKeys.includes('communityNotifications:recipientId:ASCENDING,createdAt:DESCENDING'));
+});
+
 console.log(`\nAll ${passed} security & validation tests passed.`);
